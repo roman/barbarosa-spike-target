@@ -1,0 +1,111 @@
+# S1 — Burn and ceiling
+
+**Status:** protocol written · pre-run · 2026-07-25
+
+S1 settles A1 and A2 from [risks-and-spikes.md](../risks-and-spikes.md):
+whether the token's rate window caps parallelism ahead of the VM count, and
+whether a real coding task's burn fits the Max allowance at hobby cadence. A
+laptop and the Max token are the whole setup.
+
+Run real barbarosa development tasks through headless `claude -p`, record what
+each one costs, and keep going until the rate limit trips. The tasks come from
+barbarosa's own backlog, so the numbers describe the workload barbarosa will
+carry.
+
+## Running one task
+
+```
+nix run .#spike-run -- \
+  --label s1-01 \
+  --task-file docs/spikes/tasks/s1-01.md \
+  --repo /tmp/barbarosa-scratch \
+  --model sonnet \
+  --permission-mode bypassPermissions
+```
+
+Invoke it from the repo root; `--out-dir` defaults to `$PWD/spikes/s1`.
+
+`--repo` wants a throwaway clone. The session is unsupervised and can leave the
+tree in any state, and a run that ends with a wrecked checkout still produces a
+usable number. The harness refuses a `--repo` that contains the output
+directory, since a session with write access to the ledger can rewrite the
+measurement while the run is in flight.
+
+Every argument is required on purpose. A row missing its model or its
+permission mode cannot be compared against any other row.
+
+## What each run writes
+
+One row lands in `spikes/s1/ledger.jsonl`, which is committed. The raw capture
+goes to `spikes/s1/runs/<run-id>/`, which is gitignored:
+
+| File | Contents |
+|------|----------|
+| `result.json` | stdout of `claude -p --output-format json`, unmodified |
+| `stderr.log` | stderr, where a rate-limit rejection is expected to surface |
+| `transcript.jsonl` | copy of the session transcript, the input S5 parses |
+| `row.json` | the ledger row, so a damaged ledger can be rebuilt |
+
+A ledger row carries what identifies the run (`label`, `session_id`, `model`,
+`permission_mode`), what it cost (`wall_seconds`, `usage`, `model_usage`,
+`total_cost_usd`), how it ended (`exit_code`, `is_error`, `subtype`,
+`stop_reason`, `api_error_status`), and the whole result JSON under `raw`.
+
+Field names inside `claude -p --output-format json` carry no documented
+stability guarantee, so every extraction above is best-effort and may come back
+null. When one does, `raw` still holds the answer, and the extractor can be
+corrected without spending allowance on a second run.
+
+## What makes two rows comparable
+
+Four things move the number without appearing in the result JSON, so the row
+records each one.
+
+`claude_version` and `config_digest`. Settings and the global `CLAUDE.md` are
+injected into every run's system prompt, so editing them shifts the input-token
+floor. Rows taken a week apart under an edited `CLAUDE.md` describe different
+systems, and the digest is the only thing that says so.
+
+`task_digest`. Task files are mutable and live in the repo, and the prompt
+itself survives only in the gitignored transcript. The digest ties a committed
+row to the exact text that produced it.
+
+`env`. `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`,
+and `CLAUDE_CODE_USE_VERTEX` each reroute the run off the Max subscription. A
+rerouted run bills real money, never trips the shared window, and is otherwise
+indistinguishable from a Max run — it would answer A2 with "the allowance never
+ran out". Only the presence of the two secrets is recorded, never their values.
+
+`CLAUDE_CODE_RETRY_WATCHDOG` is unset before every run. It retries past a
+rate-limit rejection, which burns through the window and hides the exact
+response S2 needs to read. The row records the value the environment supplied,
+so a run made under a stale shell stays identifiable.
+
+Permission mode moves the number too, but by design. A session that cannot run
+commands does less work and reports lower burn. `bypassPermissions` measures a
+session doing the job. A narrower mode measures a session that stopped at the
+first blocked command. The mode is recorded per row so runs under different
+modes never land in the same average.
+
+## Reading the results
+
+Cost per task comes from `model_usage`, which is keyed by concrete model id.
+`usage` is cumulative across the session and rolls subagents in with the main
+loop; `model` records the alias passed on the command line, which does not pin
+what `sonnet` resolved to on the day.
+
+The ceiling is whichever row first reports a rate-limit rejection in `is_error`,
+`subtype`, or `api_error_status`. `exit_code` alone will not do: a rejection can
+arrive with a zero exit, and a typo'd `--model` exits non-zero in under a second
+and would otherwise read as the ceiling.
+
+A1 then turns on whether the limit tripped on cumulative tokens or on elapsed
+time. A2 turns on tasks completed per rolling window.
+
+S1 is done once the limit has tripped at least once and the rows before it
+cover a full window. Those values replace the placeholder text in the A1 and A2
+rows of the risk register.
+
+## Results
+
+No runs recorded yet.
