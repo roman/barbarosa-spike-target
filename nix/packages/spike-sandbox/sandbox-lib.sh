@@ -86,6 +86,7 @@ sandbox_main() {
   [[ -n $model ]] || { sandbox_usage >&2; sandbox_die "--model is required"; }
   [[ -n $permission_mode ]] || { sandbox_usage >&2; sandbox_die "--permission-mode is required"; }
   [[ -n ${CLAUDE_CODE_OAUTH_TOKEN:-} ]] || sandbox_die "CLAUDE_CODE_OAUTH_TOKEN is unset; run \`claude setup-token\` on the host"
+  sandbox_check_token
 
   PROJECT_ROOT="$(git rev-parse --show-toplevel)"
   PROJECT_NAME="$(basename "$PROJECT_ROOT")"
@@ -113,6 +114,23 @@ sandbox_main() {
   sandbox_pull_branch
 
   return "$run_rc"
+}
+
+# `claude setup-token` runs an interactive browser flow and prints prose around
+# the token, so `$(claude setup-token)` captures the prose too. Only the first
+# line of the value crosses to the guest, which turns into a 401 three minutes
+# and one VM boot later. These checks reject the mangled shapes here instead.
+sandbox_check_token() {
+  local token="$CLAUDE_CODE_OAUTH_TOKEN"
+
+  [[ $token != *$'\n'* ]] ||
+    sandbox_die "CLAUDE_CODE_OAUTH_TOKEN spans multiple lines; it holds command output rather than a token"
+  [[ $token == "${token#[[:space:]]}" && $token == "${token%[[:space:]]}" ]] ||
+    sandbox_die "CLAUDE_CODE_OAUTH_TOKEN has leading or trailing whitespace"
+  # Deliberately loose: reject what a mis-capture looks like without pinning a
+  # token format that Anthropic can change.
+  [[ $token == sk-ant-* && ${#token} -ge 40 ]] ||
+    sandbox_die "CLAUDE_CODE_OAUTH_TOKEN does not look like a token (expected sk-ant-… of 40+ chars, got ${#token} chars)"
 }
 
 sandbox_preflight() {

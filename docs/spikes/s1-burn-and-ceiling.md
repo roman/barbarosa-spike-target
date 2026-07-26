@@ -12,6 +12,11 @@ each one costs, and keep going until the rate limit trips. The tasks come from
 barbarosa's own backlog, so the numbers describe the workload barbarosa will
 carry.
 
+The account this runs against reports `subscriptionType: max` and
+`rateLimitTier: default_claude_max_5x`, so A2 is asking whether the 5x tier
+sustains hobby cadence. Both fields sit in `~/.claude/.credentials.json` under
+`claudeAiOauth`.
+
 ## Running one task
 
 Runs go through the [worker VM](../worker-vm.md), which needs the task file
