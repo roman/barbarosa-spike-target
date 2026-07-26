@@ -223,6 +223,50 @@ Cache reads per turn track how much the session had to hold in view: lowest for
 the fix that named its own diagnosis, highest for the tool with the longest
 specification. Both numbers move with the task text rather than with the work.
 
-Three runs on one model in one environment settle nothing on their own, and
-none came near a limit. A1 and A2 stay open, and closing them needs sustained
-runs in a single window rather than more shapes.
+### conc1 — three sessions at once
+
+Three workers ran s1-03, the test-suite task, against one token, overlapping
+for 1345 seconds. Every run finished clean and no row carried a 429.
+
+| | s1-01 solo | s1-04 solo | s1-02 solo | conc1-1 | conc1-2 | conc1-3 |
+|---|---|---|---|---|---|---|
+| turns | 26 | 23 | 23 | 20 | 8 | 12 |
+| output | 11,710 | 8,419 | 29,907 | 102,764 | 101,243 | 121,035 |
+| API ms | 299,675 | 163,902 | 520,217 | 1,344,876 | 1,472,508 | 1,861,653 |
+| ms per output token | 25.6 | 19.5 | 17.4 | **13.1** | **14.5** | **15.4** |
+
+API milliseconds per turn ran five to fifteen times the solo figures, which
+looks like a throttle until the output column is read: these runs emitted three
+to ten times as many tokens. Per output token, the concurrent runs were the
+fastest recorded. Nothing here slowed down.
+
+Two reasons that comparison is weaker than it looks. Milliseconds per output
+token folds per-turn overhead in with generation rate, and the concurrent runs
+emitted 5,138 to 12,655 tokens per turn against 366 to 1,300 solo, so their
+overhead is spread across far more tokens. It also crosses tasks: no solo run
+of s1-03 exists, which the batch report said at the time. Both biases flatter
+the concurrent runs, and both would have to be large to reverse a result that
+points the wrong way for a throttle.
+
+Read narrowly: three concurrent sessions on the 5x tier showed no sign of the
+shared window binding. Whether it binds at four, or at three sustained for
+longer, is unmeasured.
+
+A2 gains its first real datum. Three sessions consumed 325,042 output tokens,
+1,678,403 cache reads and 159,506 cache creations inside about 33 minutes
+without tripping anything.
+
+### The tokens-per-line estimator is looser than two points suggested
+
+Adding the three concurrent runs to the two earlier build tasks gives 234, 222,
+257, 278 and 363 output tokens per line committed. The tight pair was a
+coincidence of sample size. The ratio is real enough to bound a task but too
+loose to schedule against.
+
+The same task run three times took 8, 12 and 20 turns and produced 333, 364 and
+400 lines. Turn count varies by a factor of 2.5 across identical work, which is
+a second reason no governor should budget against it.
+
+All three sessions wrote a passing test suite for `spike-run`, 35, 27 and 7
+assertions respectively, and all three independently confirm the lock on the
+ledger append holds under twenty concurrent writers.
