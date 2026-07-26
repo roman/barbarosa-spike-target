@@ -40,6 +40,9 @@ Required:
   --model            Model to run (e.g. sonnet, opus).
   --permission-mode  Passed through to claude in the guest. bypassPermissions
                      is the point of running in a VM.
+  --max-budget-usd   Ceiling on what the run may spend, passed through. Bounds
+                     what one runaway session takes from an allowance every
+                     other worker shares.
 
 Optional:
   --out-dir          Host spike directory (default: $PWD/spikes/s1).
@@ -72,6 +75,7 @@ sandbox_main() {
   : "${SANDBOX_LIMA_YAML:?internal: SANDBOX_LIMA_YAML not set by wrapper}"
 
   local label="" task_file="" model="" permission_mode="" reset="" warm=""
+  local max_budget_usd=""
   local out_dir="$PWD/spikes/s1"
 
   while [[ $# -gt 0 ]]; do
@@ -80,6 +84,7 @@ sandbox_main() {
       --task-file) task_file="${2:-}"; shift 2 ;;
       --model) model="${2:-}"; shift 2 ;;
       --permission-mode) permission_mode="${2:-}"; shift 2 ;;
+      --max-budget-usd) max_budget_usd="${2:-}"; shift 2 ;;
       --out-dir) out_dir="${2:-}"; shift 2 ;;
       --reset) reset="yes"; shift ;;
       --warm) warm="yes"; shift ;;
@@ -92,6 +97,7 @@ sandbox_main() {
   [[ -n $task_file ]] || { sandbox_usage >&2; sandbox_die "--task-file is required"; }
   [[ -n $model ]] || { sandbox_usage >&2; sandbox_die "--model is required"; }
   [[ -n $permission_mode ]] || { sandbox_usage >&2; sandbox_die "--permission-mode is required"; }
+  [[ -n $max_budget_usd ]] || { sandbox_usage >&2; sandbox_die "--max-budget-usd is required"; }
   [[ -n ${CLAUDE_CODE_OAUTH_TOKEN:-} ]] || sandbox_die "CLAUDE_CODE_OAUTH_TOKEN is unset; run \`claude setup-token\` on the host"
   sandbox_check_token
 
@@ -128,7 +134,7 @@ sandbox_main() {
   fi
 
   local run_rc=0
-  sandbox_run_spike "$label" "$TASK_FILE_REL" "$model" "$permission_mode" || run_rc=$?
+  sandbox_run_spike "$label" "$TASK_FILE_REL" "$model" "$permission_mode" "$max_budget_usd" || run_rc=$?
 
   sandbox_pull_capture "$out_dir" || sandbox_die "capture was lost; recover it from $GUEST_OUT_DIR with: limactl shell $INSTANCE"
   sandbox_pull_branch
@@ -280,7 +286,7 @@ sandbox_seed_project() {
 }
 
 sandbox_run_spike() {
-  local label="$1" task_file_rel="$2" model="$3" permission_mode="$4"
+  local label="$1" task_file_rel="$2" model="$3" permission_mode="$4" max_budget_usd="$5"
   echo ">>> Running $label in VM (model: $model, mode: $permission_mode)"
 
   # The token crosses on stdin and is read into a shell variable in the guest.
@@ -299,6 +305,7 @@ sandbox_run_spike() {
         --repo '$GUEST_PROJECT_DIR' \
         --model '$model' \
         --permission-mode '$permission_mode' \
+        --max-budget-usd '$max_budget_usd' \
         --out-dir '$GUEST_OUT_DIR'
     "
 }

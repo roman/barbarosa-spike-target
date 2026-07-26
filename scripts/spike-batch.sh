@@ -27,6 +27,7 @@ Required:
   --task-file        Prompt file, committed, given as a repository path.
   --model            Model to run.
   --permission-mode  Passed through to claude in each guest.
+  --max-budget-usd   Ceiling on what each run may spend, passed through.
 
 Optional:
   --out-dir          Host spike directory (default: $PWD/spikes/s1).
@@ -41,7 +42,7 @@ die() {
   exit 2
 }
 
-label_prefix="" count="" task_file="" model="" permission_mode=""
+label_prefix="" count="" task_file="" model="" permission_mode="" max_budget_usd=""
 out_dir="$PWD/spikes/s1"
 
 while [[ $# -gt 0 ]]; do
@@ -51,6 +52,7 @@ while [[ $# -gt 0 ]]; do
     --task-file) task_file="${2:-}"; shift 2 ;;
     --model) model="${2:-}"; shift 2 ;;
     --permission-mode) permission_mode="${2:-}"; shift 2 ;;
+    --max-budget-usd) max_budget_usd="${2:-}"; shift 2 ;;
     --out-dir) out_dir="${2:-}"; shift 2 ;;
     -h | --help) usage; exit 0 ;;
     *) usage >&2; die "unknown argument: $1" ;;
@@ -62,6 +64,7 @@ done
 [[ -n $task_file ]] || { usage >&2; die "--task-file is required"; }
 [[ -n $model ]] || { usage >&2; die "--model is required"; }
 [[ -n $permission_mode ]] || { usage >&2; die "--permission-mode is required"; }
+[[ -n $max_budget_usd ]] || { usage >&2; die "--max-budget-usd is required"; }
 
 [[ $count =~ ^[0-9]+$ ]] || die "--count must be a number"
 # One run cannot answer a question about concurrency.
@@ -92,7 +95,8 @@ mkdir -p "$log_dir"
 run_sandbox() {
   nix run "$project_root#spike-sandbox" -- \
     --label "$1" --task-file "$task_file" --model "$model" \
-    --permission-mode "$permission_mode" --out-dir "$out_dir" "${@:2}"
+    --permission-mode "$permission_mode" --max-budget-usd "$max_budget_usd" \
+    --out-dir "$out_dir" "${@:2}"
 }
 
 # Serial on purpose. Concurrent first-time starts race to build the image, to

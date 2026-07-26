@@ -28,6 +28,12 @@ Required:
                      | plan. A session that cannot run commands does less work
                      and under-reports burn, so the trust posture is stated per
                      run.
+  --max-budget-usd   Ceiling on what one run may spend, in the notional dollars
+                     the CLI computes whether or not anything is billed. Stated
+                     per run because a session that hit its ceiling was cut
+                     short, and its row cannot be read as the cost of finishing
+                     the task. Two observed runs spent 40% of a rate window
+                     between them emitting nothing but deliberation.
 
 Optional:
   --out-dir          Spike directory (default: $PWD/spikes/s1). Writes
@@ -51,6 +57,7 @@ task_file=""
 repo=""
 model=""
 permission_mode=""
+max_budget_usd=""
 out_dir="$PWD/spikes/s1"
 
 while [[ $# -gt 0 ]]; do
@@ -60,6 +67,7 @@ while [[ $# -gt 0 ]]; do
     --repo) repo="${2:-}"; shift 2 ;;
     --model) model="${2:-}"; shift 2 ;;
     --permission-mode) permission_mode="${2:-}"; shift 2 ;;
+    --max-budget-usd) max_budget_usd="${2:-}"; shift 2 ;;
     --out-dir) out_dir="${2:-}"; shift 2 ;;
     -h | --help) usage; exit 0 ;;
     *) usage >&2; die "unknown argument: $1" ;;
@@ -71,6 +79,8 @@ done
 [[ -n $repo ]] || { usage >&2; die "--repo is required"; }
 [[ -n $model ]] || { usage >&2; die "--model is required"; }
 [[ -n $permission_mode ]] || { usage >&2; die "--permission-mode is required"; }
+[[ -n $max_budget_usd ]] || { usage >&2; die "--max-budget-usd is required"; }
+[[ $max_budget_usd =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "--max-budget-usd must be a number, got: $max_budget_usd"
 
 [[ -f $task_file ]] || die "task file not found: $task_file"
 # An empty prompt makes `claude --print ""` fall through to reading stdin,
@@ -131,7 +141,8 @@ exit_code=0
     --output-format json \
     --session-id "$session_id" \
     --model "$model" \
-    --permission-mode "$permission_mode"
+    --permission-mode "$permission_mode" \
+    --max-budget-usd "$max_budget_usd"
 ) </dev/null >"$run_dir/result.json" 2>"$run_dir/stderr.log" || exit_code=$?
 end_epoch=$(date +%s)
 
@@ -163,6 +174,7 @@ jq -n -c \
   --arg task_digest "$task_digest" \
   --arg model "$model" \
   --arg permission_mode "$permission_mode" \
+  --argjson max_budget_usd "$max_budget_usd" \
   --arg claude_version "$claude_version" \
   --arg config_digest "$config_digest" \
   --arg anthropic_api_key "$anthropic_api_key" \
@@ -185,6 +197,7 @@ jq -n -c \
      task_digest: $task_digest,
      model: $model,
      permission_mode: $permission_mode,
+     max_budget_usd: $max_budget_usd,
      claude_version: $claude_version,
      config_digest: $config_digest,
      env: {
@@ -202,6 +215,7 @@ jq -n -c \
      is_error: $raw.is_error,
      subtype: $raw.subtype,
      stop_reason: $raw.stop_reason,
+     terminal_reason: $raw.terminal_reason,
      api_error_status: $raw.api_error_status,
      num_turns: $raw.num_turns,
      usage: $raw.usage,
