@@ -1,0 +1,91 @@
+# barbarosa — Assumptions, Risks & Spike Plan
+
+**Status:** draft · pre-code · 2026-07-22
+
+barbarosa runs a pool of workers that all share one Max subscription token.
+The biggest open question is whether that works at all: the token has a
+rate-limit ceiling, and I don't know where it is. Before committing to an
+MVP the ceiling might not support, I want to resolve that unknown and a few
+others.
+
+Each unknown is resolved by a spike run against a real barbarosa development
+task, so the numbers reflect real work. The unknowns are empirical; only
+running Claude answers them. The remaining design questions, the job state
+model and the MCP tool contract, are settled on paper once the spikes report
+back.
+
+## The unknowns, ranked worst-first
+
+| ID | Assumption                                                                     | Why it matters                                                    | If it's wrong                                                                                                                 | Spike |
+|----|--------------------------------------------------------------------------------|-------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------|-------|
+| A1 | Parallelism is capped by the token's rate window rather than the VM count      | Decides whether a pool is worth building                          | The pool adds little throughput; effective concurrency stays low, so the design should optimize for isolation over throughput | S1    |
+| A2 | A real coding task's token burn fits the Max allowance at hobby cadence        | Decides whether Max is a viable backend                           | Max saturates within the hour, and the project needs metered billing                                                          | S1    |
+| A3 | A rate-limit hit reports a machine-readable reset time                         | The governor needs to know when it can resume                     | The governor can only guess and back off, wasting round-trips and allowance                                                   | S2    |
+| A4 | A session is portable across workers when HOME and the repo path match         | Resume and fork depend on moving transcript files between workers | Sessions are stuck to their origin VM; destroying a worker orphans them                                                       | S3    |
+| A5 | `--fork-session` branches a session without changing the original              | The analytics-fork pattern depends on a non-destructive branch    | Analysis corrupts the run it analyzes, and forking is unusable                                                                | S3    |
+| A6 | Credentials piped over SSH stdin stay off argv and disk and survive disconnect | The security model depends on secrets never resting on the worker | The token leaks into `ps` or a file, breaking the disposable-worker premise                                                   | S4    |
+| A7 | The transcript JSONL is stable enough to compute usage analytics               | The governor and the analytics feature both read it               | Analytics needs a fragile scraper that breaks on Claude Code updates                                                          | S5    |
+
+## The spikes
+
+Five spikes, ordered so each feeds the next. S1, S2, and S5 need only my
+laptop and the Max token, so they run first. S3 and S4 need a provisioned
+droplet: S3 wants two HOME environments (two droplets, or two users on one
+box), and S4 needs an SSH target. Standing up a minimal NixOS droplet is a
+prerequisite for those two, not part of them.
+
+- **S1 — Burn and ceiling.** Run several real barbarosa tasks by hand with
+  `claude -p --output-format json`. Record input, output, and cache-read
+  tokens per task, and keep going until the limit trips. Answers A1 and A2:
+  what a task costs, and how many run before the limit.
+- **S2 — Hitting the limit.** Exhaust the window on purpose and capture what
+  headless returns: status, reset timestamp, `retry-after`. Answers A3: the
+  signal the governor reads to schedule its next attempt.
+- **S3 — Moving a session.** Start a session on VM-A, copy its transcript to
+  VM-B with a matching HOME and repo path, `--resume` it, then
+  `--resume --fork-session` and check the original file is untouched. Answers
+  A4 and A5: whether standardization makes sessions portable and forks safe.
+- **S4 — Injecting a secret.** Run the stdin-pipe plus `nohup` pattern end to
+  end on one VM. Check the token is absent from `ps` and disk, and that the
+  job outlives the SSH connection. Answers A6.
+- **S5 — Parsing a transcript.** Take a real transcript from S1 and compute
+  per-turn usage, tool-call counts, and wall time from the JSONL. Answers A7,
+  and gives the first draft of the analytics parser.
+
+## Scope of the spikes
+
+Everything runs against one pinned Claude Code version. The pool,
+concurrency, and cross-version resume are out of scope; a single throwaway
+droplet (two users for S3) covers what needs a VM.
+
+## Exit criteria
+
+The spike phase is done when I can state, in numbers and observed behavior:
+
+1. What a real task costs, and how many run before the limit trips (S1).
+2. The signal the governor reads to resume (S2).
+3. Whether sessions move across standardized workers (S3).
+4. That credential injection leaks nothing and survives disconnect (S4).
+5. That analytics can be computed from a raw transcript (S5).
+
+Once those are answered, the job state model and the MCP tool contract can be
+written against measured behavior.
+
+## A boundary, not a spike: agent blast radius
+
+An unsupervised `claude -p` session can misbehave: trash a repo, loop until
+the allowance is gone, or run on a compromised worker. barbarosa contains
+this by design. Workers are disposable, every result lands as a branch I
+review before it merges, and one run can only affect one repo on one
+throwaway VM. If that containment weakens (auto-merge, shared workers, or
+secrets that outlive a job), it becomes a real risk worth a spike.
+
+## A boundary, not a spike: Terms of Service
+
+Whether unsupervised, machine-driven use of a personal Max subscription is
+allowed is a policy question, so no spike settles it. The posture I am
+building on is single-user, single-account, self-serving, and hobby-scale,
+which is what `claude -p` and `claude setup-token` are built to support. The
+concern is shape rather than volume: if barbarosa drifts toward always-on
+saturation, multiple accounts, or output consumed by anyone but me, stop and
+re-read the current Usage Policy and Consumer Terms before continuing.
