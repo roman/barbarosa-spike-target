@@ -25,6 +25,27 @@ anthropic-beta: oauth-2025-04-20
 with an offset. Both are exactly what admission control needs, and neither
 requires predicting what a task will cost.
 
+The response carries more than the two windows above. A `limits` array repeats
+them as `session` and `weekly_all`, and adds `weekly_scoped`, a per-model limit
+with its own percentage. Each entry has an `is_active` flag, and on the
+observed responses the weekly limit is the active one. A governor reading only
+`five_hour` and `seven_day` would sail into a limit it never looked at.
+
+`resets_at` is stamped per request, to the microsecond, so two polls of one
+unmoved window report times a fraction of a second apart. Comparing those
+strings for equality never succeeds; comparing the instants with a tolerance
+does.
+
+The anchor itself holds still. Eight polls over three and a half minutes put
+the five-hour reset inside a 1.5-second band around one instant, rather than
+advancing with the clock. The window is scheduled, not a rolling five hours
+from the last request, which is what makes a tolerance of seconds safe against
+a genuine reset five hours away.
+
+`scripts/spike-window.sh` reads this endpoint and prints one snapshot. It takes
+the token from `CLAUDE_CODE_OAUTH_TOKEN` or from the credentials file, and
+passes it to curl through a config file on stdin so it never reaches argv.
+
 ## What this changes
 
 A3 said a rate-limit hit reports a machine-readable reset time, and the 429
@@ -65,5 +86,40 @@ mixes would answer the question the ledger cannot: whether output tokens, cache
 reads, or something else drives the window, and how far the notional dollar
 figure diverges from it.
 
-Worth doing before the governor gates anything, since every threshold it
-enforces is a guess until then.
+`spike-run` now polls either side of every run and records `window_before`,
+`window_after` and `window_delta` in the ledger row. The delta is null when the
+window reset between the polls, when either reading failed, and when either
+snapshot has a shape the arithmetic cannot trust — a missing number is a gap in
+the calibration, and a wrong one silently sets every governor threshold.
+
+### What makes a delta mean anything
+
+Three conditions, none of which the harness can check for itself.
+
+**Nothing else may be spending the window.** Every session on this
+subscription draws from the same allowance, including an interactive Claude
+Code session sitting open on the laptop. A run's delta is the sum of
+everything in flight while it ran, and the reset time does not move, so the
+guard passes the number through as valid. `spike-batch` launches its runs
+concurrently by design, which makes it the wrong instrument for this
+measurement: it answers A1, and its deltas are unattributable. Calibration runs
+one job at a time, with no other session open.
+
+**The quantum is one percentage point.** `utilization` is reported as a whole
+percent. A run consuming one or two percent of the five-hour window is measured
+with 50–100% relative error, and a delta of `0` cannot be told apart from a run
+that took nothing. Single-run deltas are not calibration data. Either sum many
+runs across one window and divide, or use tasks large enough that the quantum
+stops dominating.
+
+**The figure has to be fresh.** ccstatusline caches this endpoint for 180
+seconds, which suggests the number may lag the work it reports. If aggregation
+trails the run, every delta reads low, plausibly and wrongly. Poll, wait, poll
+again with nothing running, and see whether the reading moves.
+
+### Open questions
+
+- Does reading this endpoint itself count against the window? If it does, the
+  before-poll is the first thing in the window it is trying to measure.
+- What does it report for a window that has expired but not been used since:
+  stale utilization against a past `resets_at`, or zero?
