@@ -125,4 +125,42 @@ rows of the risk register.
 
 ## Results
 
-No runs recorded yet.
+### s1-01 — build the transcript usage parser
+
+Run in the worker VM on Claude Code 2.1.140 against a pristine config, with
+`--model sonnet` and `bypassPermissions`. 302 seconds, 26 turns, exit 0. The
+session committed a working `scripts/spike-usage.sh` and its Nix package.
+
+| Model | in | out | cache create | cache read | notional USD |
+|-------|----|-----|--------------|------------|--------------|
+| `claude-sonnet-4-6` | 28 | 11,710 | 39,660 | 843,842 | 0.578 |
+| `claude-haiku-4-5-20251001` | 990 | 5,525 | 14,748 | 59,093 | 0.053 |
+
+Cache reads dominate by four orders of magnitude over fresh input, so what a
+task costs is mostly a function of how many turns re-read the context rather
+than how much new material it is given.
+
+`--model sonnet` resolved to `claude-sonnet-4-6`, and a second model appeared
+without being asked for. Recording the alias alone would have lost both facts.
+
+The $0.63 is what these tokens would have cost through the metered API. Nothing
+was billed; the number is useful only for comparing runs against each other.
+
+### Two things this settles about A7
+
+Summing `.message.usage` across assistant lines overcounts by roughly 2.5x. One
+API response occupies several transcript lines, one per content block, and
+every one of them repeats the same `usage` object. This run had 47 assistant
+lines carrying 26 distinct `requestId` values, and 26 is exactly `num_turns`.
+Deduplicating by `requestId` reproduces the result JSON's output token count to
+the digit.
+
+The transcript also holds nothing for the haiku calls that `modelUsage`
+records: no assistant line carries them, and `isSidechain` is false throughout.
+Transcript-derived analytics therefore undercounts whatever runs outside the
+main loop, which makes `modelUsage` in the result JSON the authoritative total
+and the transcript a source for per-turn shape.
+
+`scripts/spike-usage.sh` as the session wrote it sums per line, so it carries
+this bug. The run is still a valid measurement: what a task cost does not
+depend on whether the code it produced was correct.
