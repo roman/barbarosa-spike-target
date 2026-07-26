@@ -248,9 +248,41 @@ of s1-03 exists, which the batch report said at the time. Both biases flatter
 the concurrent runs, and both would have to be large to reverse a result that
 points the wrong way for a throttle.
 
-Read narrowly: three concurrent sessions on the 5x tier showed no sign of the
-shared window binding. Whether it binds at four, or at three sustained for
-longer, is unmeasured.
+### s1-03 solo, and a cost model that settles it
+
+Running s1-03 alone removed the cross-task confound. It took 25 turns, 66,999
+output tokens and 1,071,837 API milliseconds, at 16.0 ms per output token
+against the concurrent mean of 14.34, so the concurrent runs come out 0.9x the
+solo figure.
+
+That comparison still leans on the per-turn overhead being small, since the
+solo run spent 25 turns producing 2,680 tokens each while the concurrent runs
+produced 5,138 to 12,655. Subtracting an assumed fixed overhead per turn and
+recomputing shows where the reading would change: at 0 to 6 seconds per turn
+the concurrent runs stay level or faster, and only past about 9 seconds do they
+look throttled.
+
+Fitting the four solo runs settles which side of that line reality sits on:
+
+```
+api_ms = 3,480 x turns + 14.72 x output_tokens
+```
+
+3.5 seconds of overhead per turn, well inside the range where the result holds.
+Predicting each concurrent run from that model gives 0.85x, 0.97x and 1.02x of
+its actual API time, and 0.95x combined. Three concurrent sessions behaved
+within noise of three sequential ones.
+
+**A1 is refuted at width three.** Parallelism on the 5x tier was not capped by
+the token's rate window at three workers, so the constraint that shaped the
+original design does not bind at the scale the MVP needs. Whether it binds at
+four, or at three sustained for hours rather than 22 minutes, is unmeasured,
+and both are cheap to test now.
+
+The fitted model is the more useful artifact. It costs a run in turns and
+output tokens, both of which a finished job reports, and it predicts held
+across a 2.5x spread in turns and a 12x spread in output. That is what a
+governor can budget against, unlike turn count or lines committed.
 
 A2 gains its first real datum. Three sessions consumed 325,042 output tokens,
 1,678,403 cache reads and 159,506 cache creations inside about 33 minutes
