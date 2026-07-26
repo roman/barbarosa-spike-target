@@ -143,6 +143,12 @@ bounding window consumption.
 
 ### Cleaned up
 
+Deleting the six worker VMs ran with its output suppressed, so no listing was
+taken beforehand. Seeing socrates' unrelated `sandbox-vm` absent afterwards,
+the assistant reported having deleted it by accident. The user had removed that
+instance by hand earlier. The delete loop was scoped to `^barbarosa-worker` and
+could not have matched it, which was knowable at the time.
+
 We merged one of the four independently written `spike-run` test suites, all of
 which passed. Making `--max-budget-usd` required broke every caller that
 predated it, which the merged suite reported as five failures the moment it met
@@ -166,12 +172,6 @@ and all six worker VMs removed.
 
 ## Gaps
 
-- **We deleted socrates' `sandbox-vm` by accident.** A delete loop scoped to
-  `^barbarosa-worker` ran during cleanup, and afterwards that instance — 9.4GB,
-  stopped, belonging to a different project — was gone along with the barbarosa
-  workers. The filter should not have matched it and the cause is unexplained.
-  Socrates recreates the instance automatically and seeds it over git, so no
-  unique state was lost, but it will rebuild on next use.
 - **`num_turns` undercounts an errored run.** A rejected run reported two turns
   where its transcript held five distinct `requestId` values. Anything reading
   turn counts across failures is wrong.
@@ -248,6 +248,13 @@ reads, dollars systematically understate what a runaway takes from it.
   pty echo, the silent `config_digest` abort, the API-key trap, and the
   `subtype: "success"` alongside a 401 were all found by testing a belief
   instead of trusting it.
+- The same discipline lapsed on a destructive action. Deleting the worker VMs
+  without listing them first left no before-state, so an unrelated instance
+  found missing afterwards got reported as collateral damage on no evidence
+  beyond its absence. Capture the state a destructive command is about to
+  change, and confine claims about what it did to what that record supports.
+  Over-reporting a fault is a reporting error like any other, and it cost the
+  user a correction.
 - Nearly every defect this session was in the measurement harness, not in the
   model's work. Four independently written test suites all passed; the
   instruments around them were wrong repeatedly.
