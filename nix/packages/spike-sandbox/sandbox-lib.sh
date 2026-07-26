@@ -205,7 +205,12 @@ sandbox_git_ssh() {
 
 sandbox_seed_project() {
   echo ">>> Seeding repository into VM"
-  sandbox_ssh "git init -q --bare '$GUEST_PROJECT_DIR.git'"
+  # HEAD is pointed at base so the clone below checks something out; a bare
+  # repo otherwise defaults to a branch name nothing was pushed to.
+  sandbox_ssh "
+    git init -q --bare '$GUEST_PROJECT_DIR.git'
+    git -C '$GUEST_PROJECT_DIR.git' symbolic-ref HEAD refs/heads/base
+  "
 
   sandbox_git_ssh push -q --force \
     "lima-$INSTANCE:$GUEST_PROJECT_DIR.git" "HEAD:refs/heads/base"

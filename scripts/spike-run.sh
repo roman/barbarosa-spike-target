@@ -95,7 +95,11 @@ claude_version=$(claude --version)
 # Settings and the global CLAUDE.md are injected into every run's system
 # prompt, so editing them moves the input-token floor. Rows taken under
 # different digests are not comparable, and the digest is the only way to tell.
-config_digest=$(cat "$claude_home/CLAUDE.md" "$claude_home/settings.json" 2>/dev/null | sha256sum | cut -d' ' -f1)
+# Neither file need exist: a fresh worker has no ~/.claude at all, and the
+# digest of empty input is the honest answer for a pristine config. The
+# grouping is load-bearing — without it cat's exit status reaches errexit
+# through pipefail and kills the run before it prints anything.
+config_digest=$( { cat "$claude_home/CLAUDE.md" "$claude_home/settings.json" 2>/dev/null || true; } | sha256sum | cut -d' ' -f1)
 task_digest=$(sha256sum "$task_file" | cut -d' ' -f1)
 
 # Any of these silently reroutes the run off the Max subscription. Such a run
