@@ -164,3 +164,33 @@ and the transcript a source for per-turn shape.
 `scripts/spike-usage.sh` as the session wrote it sums per line, so it carries
 this bug. The run is still a valid measurement: what a task cost does not
 depend on whether the code it produced was correct.
+
+### s1-04 — correct that bug
+
+The fix went back through a worker rather than being applied by hand, to find
+out whether a defect report lands as well as a build task does. It did. The
+session reproduced the result JSON's token counts to the digit on a real
+transcript while leaving the `tool_use` count un-deduplicated, which were the
+two constraints the task deliberately set against each other.
+
+| | s1-01 (build it) | s1-04 (fix a named defect) |
+|---|---|---|
+| wall seconds | 302 | 166 |
+| turns | 26 | 23 |
+| sonnet output | 11,710 | 8,419 |
+| sonnet cache read | 843,842 | 556,704 |
+| haiku output | 5,525 | 19 |
+| notional USD | 0.631 | 0.369 |
+
+A precise ticket cost 58% of an open build task, and the saving came from
+neither fewer turns nor less writing. Turns barely moved. Cache reads per turn
+fell from 32.5k to 24.2k, and haiku output collapsed by a factor of 290.
+
+That points at context size per turn as the cost driver rather than turn count,
+and at exploration as what a good ticket removes. A task that has to work out
+what to change re-reads more per turn and delegates more to the cheap model
+than one told what to change and where.
+
+The MVP depends on the second shape, since a delegated ticket arrives already
+specified. Two runs on one model in one environment are not enough to rest
+anything on, and neither run came near a limit, so A1 and A2 remain open.
