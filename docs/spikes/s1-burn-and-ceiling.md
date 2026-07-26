@@ -192,5 +192,37 @@ what to change re-reads more per turn and delegates more to the cheap model
 than one told what to change and where.
 
 The MVP depends on the second shape, since a delegated ticket arrives already
-specified. Two runs on one model in one environment are not enough to rest
-anything on, and neither run came near a limit, so A1 and A2 remain open.
+specified.
+
+### s1-02 — build the ledger report, and what three shapes cost
+
+s1-02 asked for a reporting tool over an existing data format. It committed 135
+lines that handle every case the task named, verified afterwards against a
+ledger assembled from the 401 rows the earlier failed runs left behind.
+
+| | s1-01 build | s1-04 fix | s1-02 build tool |
+|---|---|---|---|
+| turns | 26 | 23 | 23 |
+| output | 11,710 | 8,419 | 29,907 |
+| cache read | 843,842 | 556,704 | 943,568 |
+| cache read per turn | 32,455 | 24,205 | 41,025 |
+| haiku output | 5,525 | 19 | 2,253 |
+| lines committed | 50 | 9 | 135 |
+| notional USD | 0.631 | 0.369 | 0.946 |
+
+Turn count is almost constant across all three, at 26, 23 and 23, while cost
+varies by a factor of 2.6. Whatever a governor budgets against, it is not
+turns.
+
+The two build tasks landed within 5% of each other on output tokens per line
+committed, at 234 and 222. If that ratio holds across more runs it is the
+estimator worth having, since lines of expected change is something a ticket
+can carry and token burn is not.
+
+Cache reads per turn track how much the session had to hold in view: lowest for
+the fix that named its own diagnosis, highest for the tool with the longest
+specification. Both numbers move with the task text rather than with the work.
+
+Three runs on one model in one environment settle nothing on their own, and
+none came near a limit. A1 and A2 stay open, and closing them needs sustained
+runs in a single window rather than more shapes.
