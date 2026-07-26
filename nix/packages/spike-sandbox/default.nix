@@ -2,15 +2,7 @@ inputs:
 { pkgs, lib }:
 
 let
-  # Lima's guest agents are needed for the SSH forward the git seed rides on,
-  # and the host qemu is reused rather than pulling a second one.
-  pkgs-unstable = import inputs.nixos-lima.inputs.nixpkgs-unstable {
-    inherit (pkgs.stdenv.hostPlatform) system;
-  };
-  lima = pkgs-unstable.lima.override {
-    withAdditionalGuestAgents = true;
-    qemu = pkgs.qemu;
-  };
+  lima = import ../../lib/lima.nix inputs { inherit pkgs; };
 in
 pkgs.writeShellApplication {
   name = "spike-sandbox";
