@@ -16,7 +16,10 @@
 # Expected env (set by the user):
 #   CLAUDE_CODE_OAUTH_TOKEN  from `claude setup-token` on the host
 
-INSTANCE="${SANDBOX_INSTANCE:-barbarosa-worker}"
+# One VM per label, so runs with different labels are independent and can be
+# launched together. That is the only way to ask whether the shared rate window
+# caps parallelism ahead of the worker count, which is A1.
+INSTANCE_PREFIX="${SANDBOX_INSTANCE_PREFIX:-barbarosa-worker}"
 GUEST_OUT_DIR="/tmp/spike-out"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/barbarosa"
 
@@ -92,6 +95,11 @@ sandbox_main() {
   PROJECT_NAME="$(basename "$PROJECT_ROOT")"
   WORK_BRANCH="spike/$label"
   out_dir="$(realpath -m "$out_dir")"
+
+  # Lima names allow neither underscores nor uppercase, and the label regex
+  # permits both.
+  INSTANCE="$INSTANCE_PREFIX-$(printf '%s' "$label" | tr '[:upper:]_.' '[:lower:]--')"
+  echo ">>> Worker: $INSTANCE"
 
   sandbox_preflight "$label" "$task_file"
 
@@ -296,7 +304,9 @@ sandbox_pull_capture() {
   [[ -f "$staging/ledger.jsonl" ]] || return 1
 
   mkdir -p "$out_dir/runs"
-  cat "$staging/ledger.jsonl" >>"$out_dir/ledger.jsonl"
+  # Concurrent wrappers append here, and rows run to several kilobytes, so a
+  # bare >> interleaves them into corruption.
+  flock "$out_dir/.ledger.lock" cat "$staging/ledger.jsonl" >>"$out_dir/ledger.jsonl"
   if [[ -d "$staging/runs" ]]; then
     find "$staging/runs" -mindepth 1 -maxdepth 1 -exec mv -t "$out_dir/runs" {} +
   fi
@@ -304,8 +314,18 @@ sandbox_pull_capture() {
 }
 
 sandbox_pull_branch() {
-  if ! sandbox_git_ssh fetch -q "lima-$INSTANCE:$GUEST_PROJECT_DIR" \
-    "+$WORK_BRANCH:$WORK_BRANCH"; then
+  # Each run fetches a different branch, but every fetch writes the one shared
+  # FETCH_HEAD in this repository. The transfer is local and quick, so
+  # serializing costs nothing worth measuring. The lock is held on a descriptor
+  # rather than passed to flock as a command, since the fetch runs through a
+  # shell function.
+  local rc=0
+  (
+    flock 9
+    sandbox_git_ssh fetch -q "lima-$INSTANCE:$GUEST_PROJECT_DIR" "+$WORK_BRANCH:$WORK_BRANCH"
+  ) 9>"$PROJECT_ROOT/.git/barbarosa-fetch.lock" || rc=$?
+
+  if [[ $rc -ne 0 ]]; then
     echo "warning: could not fetch '$WORK_BRANCH' from the VM" >&2
     return
   fi

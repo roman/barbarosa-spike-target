@@ -80,17 +80,34 @@ Keeping it off the worker's disk and out of its process table is the whole
 mitigation. A compromised guest that reads `/proc/self/environ` during a run
 still gets it.
 
-## The instance persists between runs
+## One VM per label
 
-One named instance, `barbarosa-worker`, is reused. Run N+1 starts on a guest
-that run N could write to: `$HOME` leftovers, transcripts under
-`~/.claude/projects`, a modified nix profile. Only the repository is reset,
-back to the pushed `base` on a fresh branch.
+The instance is named `barbarosa-worker-<label>`, lowercased with underscores
+and dots folded to hyphens, since Lima accepts neither. Runs with different
+labels therefore share nothing on the guest side and can be launched together,
+which is what A1 needs: the question is whether the token's rate window caps
+parallelism ahead of the worker count, and one worker cannot ask it.
 
-`--reset` deletes the VM first, for a run that must start clean. The wrapper
-also recreates the VM on its own when the built image changes, since Lima
-stores the instance config at creation and would otherwise keep booting the old
-disk after an edit to `worker.nix`.
+The host side is shared, so both writers there take a lock. Ledger rows run to
+several kilobytes and would interleave into corruption otherwise, and every
+`git fetch` writes the one `FETCH_HEAD` in this repository even when the runs
+fetch different branches.
+
+Re-running the same label reuses that label's VM. Its guest keeps whatever the
+previous session left in `$HOME` and under `~/.claude/projects`; only the
+repository is reset, back to the pushed `base` on a fresh branch. `--reset`
+deletes the VM first. The wrapper also recreates it when the built image
+changes, since Lima stores the instance config at creation and would otherwise
+keep booting the old disk after an edit to `worker.nix`.
+
+Each VM holds its own nix store, so the first run under a new label downloads
+the closure that builds `spike-run` before any work starts. That lands in
+`wall_seconds`. Comparing a cold instance against a warm one measures the
+download, so a concurrency experiment wants every instance created first and
+the timed runs launched after.
+
+Instances accumulate one per label, at roughly 2.8 GB each. `limactl list` and
+`limactl delete <name>` are the cleanup.
 
 ## The guest runs a different Claude Code
 
