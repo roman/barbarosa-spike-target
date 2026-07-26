@@ -26,6 +26,26 @@ back.
 | A6 | Credentials piped over SSH stdin stay off argv and disk and survive disconnect | The security model depends on secrets never resting on the worker | The token leaks into `ps` or a file, breaking the disposable-worker premise                                                   | S4    |
 | A7 | The transcript JSONL is stable enough to compute usage analytics               | The governor and the analytics feature both read it               | Analytics needs a fragile scraper that breaks on Claude Code updates                                                          | S5    |
 
+## Where the register stands
+
+Measured against real runs; the numbers are in
+[s1-burn-and-ceiling.md](spikes/s1-burn-and-ceiling.md).
+
+| ID | Status |
+|----|--------|
+| A1 | **Refuted at three workers.** Three concurrent sessions cost 0.95x what a fitted solo model predicts. Untested at four, since the four-worker batch was cut short by an exhausted window rather than by a concurrency cap. |
+| A2 | **Bounded.** One window on the 5x tier absorbed 442,077 output tokens and 5.2M cache reads across about three hours before rejecting further work. |
+| A3 | **Refuted.** The rejection carries no reset field. The time appears only inside the prose of `result`, as a clock time with no date or offset. |
+| A4, A5 | Untested. Both still need the session-portability spike. |
+| A6 | Held so far. The token crosses on stdin and appears in no argv or file, though nothing has yet audited the worker during a run. |
+| A7 | **Answered.** Transcripts carry usage reliably once responses are deduplicated by `requestId`, since one response spans several lines that each repeat the same `usage`. They omit whatever runs outside the main loop, so `modelUsage` remains authoritative. |
+
+A1 falling over changes what the MVP should build first. The governor was
+ranked above the pool because the window was assumed to cap parallelism; at the
+widths this project cares about, it does not. What did bite was a single
+session emitting 96,000 output tokens of unbroken deliberation, so a per-job
+output ceiling now outranks both.
+
 ## The spikes
 
 Five spikes, ordered so each feeds the next. S1, S2, and S5 need only my

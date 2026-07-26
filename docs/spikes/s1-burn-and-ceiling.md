@@ -123,6 +123,68 @@ S1 is done once the limit has tripped at least once and the rows before it
 cover a full window. Those values replace the placeholder text in the A1 and A2
 rows of the risk register.
 
+## The window, and what exhausted it
+
+A four-worker batch of s1-03 ended with three runs returning
+`api_error_status` 429. The obvious reading, that four is past what the token
+sustains, is wrong on the evidence.
+
+### A3 is refuted
+
+The rejection carries no machine-readable reset. The entire raw payload is
+`api_error_status`, `duration_api_ms`, `duration_ms`, `fast_mode_state`,
+`is_error`, `modelUsage`, `num_turns`, `permission_denials`, `result`,
+`session_id`, `stop_reason`, `subtype`, `terminal_reason`, `total_cost_usd`,
+`type`, `usage` and `uuid`. The reset time appears once, inside the prose of
+`result`:
+
+```
+You've hit your limit · resets 6:50am (UTC)
+```
+
+A clock time, no date, no offset, no field. Detection is machine-readable
+through `api_error_status`; scheduling is not. A governor that wants to know
+when to resume has to scrape that sentence, which is the fragile-scraper
+outcome the register listed under A7, arriving early and against a different
+assumption.
+
+### The limit was cumulative, not a width cap
+
+Three lines of evidence say four workers was not the cause. The message names
+an exhausted allowance and a reset, rather than reporting a throttle.
+`conc2-1` ran all the way to a normal completion inside the same batch, which a
+concurrency ceiling would not permit. And the same task at three workers ran
+clean 80 minutes earlier, when cumulative output for the window stood at
+375,078 tokens rather than 442,077.
+
+Everything since 03:00 UTC fell inside one window that reset at 06:50. It
+absorbed 442,077 output tokens and 5.2 million cache reads before the next
+batch tipped it over. That is A2's first hard number for the 5x tier, and A1
+remains refuted at three and untested at four.
+
+### Two sessions thought themselves to death
+
+`conc2-3` and `conc2-4` are why the window emptied when it did. Each made one
+tool call, then emitted three consecutive responses that hit the 32,000 output
+ceiling containing nothing but `thinking` blocks: no text, no tool use, no
+progress. Between them they spent 192,256 output tokens and produced two tool
+calls.
+
+The pattern tracks the task rather than the concurrency. Across every run
+recorded, s1-01, s1-02 and s1-04 produced no maxed-out response at all, while
+every run of s1-03 produced between one and three, alone or in a batch. s1-03
+asks for seven test cases under two constraints that pull against each other,
+and something about that shape sends the model into unbounded deliberation.
+
+[risks-and-spikes.md](../risks-and-spikes.md) treats "loop until the allowance
+is gone" as a contained risk on the grounds that workers are disposable and
+every result lands as a reviewable branch. Containment held for the repository and
+the machine. It did nothing for the allowance, which is shared, and which two
+sessions drained by 40% of a window between them without producing a line of
+code. A per-job output ceiling belongs in the MVP, ahead of the governor: it
+needs no rate-limit intelligence, and it bounds the damage a single runaway
+session can do to every other worker.
+
 ## Results
 
 ### s1-01 — build the transcript usage parser
