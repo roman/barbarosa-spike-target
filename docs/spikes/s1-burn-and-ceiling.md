@@ -14,22 +14,29 @@ carry.
 
 ## Running one task
 
+Runs go through the [worker VM](../worker-vm.md), which needs the task file
+committed and `CLAUDE_CODE_OAUTH_TOKEN` exported:
+
 ```
-nix run .#spike-run -- \
+nix run .#spike-sandbox -- \
   --label s1-01 \
   --task-file docs/spikes/tasks/s1-01.md \
-  --repo /tmp/barbarosa-scratch \
   --model sonnet \
   --permission-mode bypassPermissions
 ```
 
-Invoke it from the repo root; `--out-dir` defaults to `$PWD/spikes/s1`.
+That seeds the repo into the VM, runs the task there, appends the ledger row on
+the host, and leaves the session's commits on `spike/s1-01`. Invoke it from the
+repo root; `--out-dir` defaults to `$PWD/spikes/s1`.
 
-`--repo` wants a throwaway clone. The session is unsupervised and can leave the
-tree in any state, and a run that ends with a wrecked checkout still produces a
-usable number. The harness refuses a `--repo` that contains the output
-directory, since a session with write access to the ledger can rewrite the
-measurement while the run is in flight.
+`spike-run`, which it wraps, takes a `--repo` and will run against a throwaway
+clone on the laptop instead. The numbers come out the same, since the model
+side decides burn, but `bypassPermissions` outside the VM is a grant over the
+whole home directory. Point it at a clone you can lose: the session is
+unsupervised and can leave the tree in any state, and a run that ends with a
+wrecked checkout still produces a usable number. The harness refuses a `--repo`
+that contains the output directory either way, since a session with write
+access to the ledger can rewrite the measurement while the run is in flight.
 
 Every argument is required on purpose. A row missing its model or its
 permission mode cannot be compared against any other row.

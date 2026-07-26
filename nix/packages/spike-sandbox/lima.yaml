@@ -1,0 +1,46 @@
+# Lima instance config for the barbarosa spike worker VM.
+#
+# Consumed by limactl on the host. The qcow2 location is supplied at runtime
+# via the SANDBOX_VM_IMAGE env var, set by the wrapper after
+# `nix build .#worker-vm-image`.
+#
+# Critical: mounts is explicitly empty. The Lima default is to mount the host's
+# home directory read-only into the guest, which exposes ~/.ssh,
+# ~/.claude/.credentials.json, and the rest of $HOME to an unsupervised
+# session. The project reaches the VM as a git push over Lima's own SSH
+# forward instead (see sandbox-lib.sh).
+images:
+  - location: "__SANDBOX_VM_IMAGE__"
+    arch: "x86_64"
+
+vmType: "qemu"
+
+memory: "4GiB"
+cpus: 2
+
+mounts: []
+
+# CLAUDE_CODE_OAUTH_TOKEN is deliberately absent. Lima would write it to
+# /etc/environment, putting the token at rest on the worker, which is what A6
+# says must never happen. The wrapper pipes it over stdin per run instead.
+
+ssh:
+  loadDotSSHPubKeys: false
+
+# Lima's default trailing rule publishes every port the guest listens on onto
+# the host's loopback, which would put anything an unsupervised session binds
+# on 127.0.0.1 of the laptop.
+portForwards:
+  - guestPortRange: [1, 65535]
+    ignore: true
+
+# The host resolver answers guest DNS by default, handing the guest the host's
+# VPN and split-DNS view. Outbound DNS via the NAT gateway is enough here.
+hostResolver:
+  enabled: false
+
+# Nothing here runs containers, and containerd is an "optional" Lima
+# requirement whose absence otherwise stalls first boot for ten minutes.
+containerd:
+  system: false
+  user: false

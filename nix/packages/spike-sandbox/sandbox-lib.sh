@@ -1,0 +1,289 @@
+#!/usr/bin/env bash
+# shellcheck shell=bash
+#
+# Runs one spike task inside a Lima NixOS VM instead of on the laptop. The
+# session gets bypassPermissions either way; the VM bounds where that grant
+# reaches.
+#
+# Nothing is mounted from the host, so the project travels as a git push over
+# Lima's own SSH forward into a bare repo inside the guest, and the work
+# travels back as a branch fetched from the guest's working clone. Git never
+# touches GitHub, so no ssh-agent, deploy key, or PAT is involved.
+#
+# Expected env (set by the Nix wrapper):
+#   SANDBOX_LIMA_YAML        path to lima.yaml in /nix/store
+#
+# Expected env (set by the user):
+#   CLAUDE_CODE_OAUTH_TOKEN  from `claude setup-token` on the host
+
+INSTANCE="${SANDBOX_INSTANCE:-barbarosa-worker}"
+GUEST_OUT_DIR="/tmp/spike-out"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/barbarosa"
+
+sandbox_usage() {
+  cat <<'EOF'
+Usage: spike-sandbox --label L --task-file F --model M --permission-mode P
+                     [--out-dir DIR] [--reset]
+
+Runs one spike task inside the barbarosa worker VM and brings back both the
+ledger row and the branch the session committed.
+
+Required:
+  --label            Ledger label for this run (e.g. s1-01). Also names the
+                     branch the work comes back on.
+  --task-file        Prompt file, given as a path inside this repository. It
+                     must be committed: the guest sees the pushed tree, not the
+                     working tree.
+  --model            Model to run (e.g. sonnet, opus).
+  --permission-mode  Passed through to claude in the guest. bypassPermissions
+                     is the point of running in a VM.
+
+Optional:
+  --out-dir          Host spike directory (default: $PWD/spikes/s1).
+  --reset            Delete the worker VM first, so the run starts on a guest
+                     no earlier session has touched.
+
+Requires CLAUDE_CODE_OAUTH_TOKEN in the environment. It is piped to the guest
+over stdin per run, so it stays out of argv and off the worker's disk.
+EOF
+}
+
+sandbox_die() {
+  echo "spike-sandbox: $1" >&2
+  exit 2
+}
+
+# Every guest command goes through ssh with an explicit -T. limactl shell
+# allocates a pty when its stdout is a terminal, and a pty echoes stdin back to
+# the host terminal -- which would print the token into scrollback, tmux logs,
+# and anything recording the session. A pty would also translate LF in the tar
+# stream below. -T removes the guesswork from both.
+sandbox_ssh() {
+  ssh -T -F "$HOME/.lima/$INSTANCE/ssh.config" "lima-$INSTANCE" "$@"
+}
+
+sandbox_main() {
+  : "${SANDBOX_LIMA_YAML:?internal: SANDBOX_LIMA_YAML not set by wrapper}"
+
+  local label="" task_file="" model="" permission_mode="" reset=""
+  local out_dir="$PWD/spikes/s1"
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --label) label="${2:-}"; shift 2 ;;
+      --task-file) task_file="${2:-}"; shift 2 ;;
+      --model) model="${2:-}"; shift 2 ;;
+      --permission-mode) permission_mode="${2:-}"; shift 2 ;;
+      --out-dir) out_dir="${2:-}"; shift 2 ;;
+      --reset) reset="yes"; shift ;;
+      -h | --help) sandbox_usage; exit 0 ;;
+      *) sandbox_usage >&2; sandbox_die "unknown argument: $1" ;;
+    esac
+  done
+
+  [[ -n $label ]] || { sandbox_usage >&2; sandbox_die "--label is required"; }
+  [[ -n $task_file ]] || { sandbox_usage >&2; sandbox_die "--task-file is required"; }
+  [[ -n $model ]] || { sandbox_usage >&2; sandbox_die "--model is required"; }
+  [[ -n $permission_mode ]] || { sandbox_usage >&2; sandbox_die "--permission-mode is required"; }
+  [[ -n ${CLAUDE_CODE_OAUTH_TOKEN:-} ]] || sandbox_die "CLAUDE_CODE_OAUTH_TOKEN is unset; run \`claude setup-token\` on the host"
+
+  PROJECT_ROOT="$(git rev-parse --show-toplevel)"
+  PROJECT_NAME="$(basename "$PROJECT_ROOT")"
+  WORK_BRANCH="spike/$label"
+  out_dir="$(realpath -m "$out_dir")"
+
+  sandbox_preflight "$label" "$task_file"
+
+  sandbox_build_image
+  [[ -n $reset ]] && sandbox_reset_vm
+  sandbox_start_vm
+
+  # Lima appends a .linux/.darwin suffix to the guest home, so ask rather than
+  # assume. Single quotes are intentional: $HOME must expand in the guest.
+  # shellcheck disable=SC2016
+  GUEST_HOME="$(sandbox_ssh 'echo $HOME')"
+  GUEST_PROJECT_DIR="$GUEST_HOME/$PROJECT_NAME"
+
+  sandbox_seed_project
+
+  local run_rc=0
+  sandbox_run_spike "$label" "$TASK_FILE_REL" "$model" "$permission_mode" || run_rc=$?
+
+  sandbox_pull_capture "$out_dir" || sandbox_die "capture was lost; recover it from $GUEST_OUT_DIR with: limactl shell $INSTANCE"
+  sandbox_pull_branch
+
+  return "$run_rc"
+}
+
+sandbox_preflight() {
+  local label="$1" task_file="$2"
+
+  # Rejected here rather than in the guest, where an invalid ref would surface
+  # only after an image build and a VM boot.
+  [[ $label =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] ||
+    sandbox_die "--label must match [A-Za-z0-9][A-Za-z0-9._-]* (it becomes a branch name)"
+
+  [[ -f $task_file ]] || sandbox_die "task file not found: $task_file"
+
+  if [[ -n "$(git -C "$PROJECT_ROOT" status --porcelain --untracked-files=no)" ]]; then
+    echo "spike-sandbox: host worktree has uncommitted changes" >&2
+    echo "               the guest only sees committed work; commit or stash first" >&2
+    git -C "$PROJECT_ROOT" status --short --untracked-files=no >&2
+    exit 2
+  fi
+
+  TASK_FILE_REL="$(realpath --relative-to="$PROJECT_ROOT" "$task_file")"
+  git -C "$PROJECT_ROOT" cat-file -e "HEAD:$TASK_FILE_REL" 2>/dev/null ||
+    sandbox_die "task file is not committed: $TASK_FILE_REL"
+
+  # A run costs allowance that cannot be recovered, so an existing branch is
+  # never silently overwritten.
+  if git -C "$PROJECT_ROOT" show-ref --verify --quiet "refs/heads/$WORK_BRANCH"; then
+    sandbox_die "branch '$WORK_BRANCH' already exists; pick another --label or delete it"
+  fi
+
+  GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-$(git -C "$PROJECT_ROOT" config user.name || true)}"
+  GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-$(git -C "$PROJECT_ROOT" config user.email || true)}"
+  if [[ -z $GIT_AUTHOR_NAME || -z $GIT_AUTHOR_EMAIL ]]; then
+    sandbox_die "set git user.name and user.email, or export GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL"
+  fi
+}
+
+sandbox_build_image() {
+  echo ">>> Building worker VM image (slow on first run)"
+  local out img=""
+  out="$(nix build --no-link --print-out-paths "$PROJECT_ROOT#worker-vm-image")"
+  for candidate in "$out/nixos.qcow2" "$out"/*.qcow2 "$out"/*.img; do
+    if [[ -f $candidate ]]; then
+      img="$candidate"
+      break
+    fi
+  done
+  [[ -n $img ]] || sandbox_die "no qcow2 found in $out"
+  export SANDBOX_VM_IMAGE="$img"
+
+  # Lima stores the instance config at creation time, so a running instance
+  # keeps its original disk no matter what was rebuilt. Without this check an
+  # edit to worker.nix would be measured against the previous image.
+  mkdir -p "$STATE_DIR"
+  local stamp="$STATE_DIR/$INSTANCE.image"
+  if [[ -f $stamp && "$(cat "$stamp")" != "$img" ]]; then
+    echo ">>> Worker image changed; recreating VM"
+    sandbox_reset_vm
+  fi
+  printf '%s\n' "$img" >"$stamp"
+
+  # Lima does not expand env references in images.location, so substitute here.
+  RUNTIME_LIMA_YAML="$(mktemp /tmp/barbarosa-lima-XXXXXX.yaml)"
+  # shellcheck disable=SC2064
+  trap "rm -f '$RUNTIME_LIMA_YAML'" EXIT
+  sed "s|__SANDBOX_VM_IMAGE__|$SANDBOX_VM_IMAGE|g" "$SANDBOX_LIMA_YAML" >"$RUNTIME_LIMA_YAML"
+}
+
+sandbox_reset_vm() {
+  if limactl list -q 2>/dev/null | grep -qx "$INSTANCE"; then
+    echo ">>> Deleting VM '$INSTANCE'"
+    limactl delete --force "$INSTANCE"
+  fi
+}
+
+sandbox_start_vm() {
+  if limactl list -q 2>/dev/null | grep -qx "$INSTANCE"; then
+    if [[ "$(limactl list -f '{{.Status}}' "$INSTANCE" 2>/dev/null)" != "Running" ]]; then
+      echo ">>> Starting VM '$INSTANCE'"
+      limactl start "$INSTANCE"
+    fi
+  else
+    echo ">>> Creating VM '$INSTANCE'"
+    limactl start --tty=false --name="$INSTANCE" "$RUNTIME_LIMA_YAML"
+  fi
+}
+
+sandbox_git_ssh() {
+  GIT_SSH_COMMAND="ssh -F \"$HOME/.lima/$INSTANCE/ssh.config\"" git -C "$PROJECT_ROOT" "$@"
+}
+
+sandbox_seed_project() {
+  echo ">>> Seeding repository into VM"
+  sandbox_ssh "git init -q --bare '$GUEST_PROJECT_DIR.git'"
+
+  sandbox_git_ssh push -q --force \
+    "lima-$INSTANCE:$GUEST_PROJECT_DIR.git" "HEAD:refs/heads/base"
+
+  sandbox_ssh "test -d '$GUEST_PROJECT_DIR/.git'" ||
+    sandbox_ssh "git clone -q '$GUEST_PROJECT_DIR.git' '$GUEST_PROJECT_DIR'"
+
+  # The branch is cut here rather than asked of the session, so task text stays
+  # free of naming conventions and the fetch below knows what to look for even
+  # when the run failed.
+  sandbox_ssh "
+    set -euo pipefail
+    cd '$GUEST_PROJECT_DIR'
+    git fetch -q origin
+    git checkout -q -B '$WORK_BRANCH' origin/base
+    git config user.name '$GIT_AUTHOR_NAME'
+    git config user.email '$GIT_AUTHOR_EMAIL'
+  "
+}
+
+sandbox_run_spike() {
+  local label="$1" task_file_rel="$2" model="$3" permission_mode="$4"
+  echo ">>> Running $label in VM (model: $model, mode: $permission_mode)"
+
+  # The token crosses on stdin and is read into a shell variable in the guest.
+  # It never appears in argv, so it stays out of `ps` on the worker, and
+  # nothing writes it to disk. That property is what A6 asserts and S4 checks.
+  printf '%s\n' "$CLAUDE_CODE_OAUTH_TOKEN" |
+    sandbox_ssh "
+      set -euo pipefail
+      IFS= read -r CLAUDE_CODE_OAUTH_TOKEN
+      export CLAUDE_CODE_OAUTH_TOKEN
+      cd '$GUEST_PROJECT_DIR'
+      rm -rf '$GUEST_OUT_DIR'
+      nix run .#spike-run -- \
+        --label '$label' \
+        --task-file '$task_file_rel' \
+        --repo '$GUEST_PROJECT_DIR' \
+        --model '$model' \
+        --permission-mode '$permission_mode' \
+        --out-dir '$GUEST_OUT_DIR'
+    "
+}
+
+sandbox_pull_capture() {
+  local out_dir="$1"
+  echo ">>> Retrieving capture from VM"
+
+  local staging
+  staging="$(mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$staging'" RETURN
+
+  sandbox_ssh "tar -C '$GUEST_OUT_DIR' -cf - ." | tar -C "$staging" -xf - || return 1
+  [[ -f "$staging/ledger.jsonl" ]] || return 1
+
+  mkdir -p "$out_dir/runs"
+  cat "$staging/ledger.jsonl" >>"$out_dir/ledger.jsonl"
+  if [[ -d "$staging/runs" ]]; then
+    find "$staging/runs" -mindepth 1 -maxdepth 1 -exec mv -t "$out_dir/runs" {} +
+  fi
+  echo ">>> Ledger row appended to $out_dir/ledger.jsonl"
+}
+
+sandbox_pull_branch() {
+  if ! sandbox_git_ssh fetch -q "lima-$INSTANCE:$GUEST_PROJECT_DIR" \
+    "+$WORK_BRANCH:$WORK_BRANCH"; then
+    echo "warning: could not fetch '$WORK_BRANCH' from the VM" >&2
+    return
+  fi
+
+  # The branch exists whether or not the session committed, so count rather
+  # than trust the fetch succeeding.
+  local commits
+  commits="$(git -C "$PROJECT_ROOT" rev-list --count "HEAD..$WORK_BRANCH" 2>/dev/null || echo 0)"
+  if [[ $commits == 0 ]]; then
+    echo ">>> Session committed nothing; branch '$WORK_BRANCH' matches HEAD" >&2
+  else
+    echo ">>> $commits commit(s) on '$WORK_BRANCH' (review: git log HEAD..$WORK_BRANCH)"
+  fi
+}
