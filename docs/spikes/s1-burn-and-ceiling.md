@@ -101,10 +101,15 @@ Cost per task comes from `model_usage`, which is keyed by concrete model id.
 loop; `model` records the alias passed on the command line, which does not pin
 what `sonnet` resolved to on the day.
 
-The ceiling is whichever row first reports a rate-limit rejection in `is_error`,
-`subtype`, or `api_error_status`. `exit_code` alone will not do: a rejection can
-arrive with a zero exit, and a typo'd `--model` exits non-zero in under a second
-and would otherwise read as the ceiling.
+The ceiling is whichever row first reports a rate-limit rejection in `is_error`
+or `api_error_status`. Neither `exit_code` nor `subtype` will do. A smoke run
+against a deliberately invalid token came back `is_error: true` with
+`api_error_status: 401` and `subtype: "success"`, so `subtype` reports the
+shape of the response rather than whether the work happened. A typo'd `--model`
+exits non-zero in under a second and would otherwise read as the ceiling.
+
+That run also confirms `api_error_status` carries the HTTP status through to
+the row, which is the channel S2 will read a 429 from.
 
 A1 then turns on whether the limit tripped on cumulative tokens or on elapsed
 time. A2 turns on tasks completed per rolling window.

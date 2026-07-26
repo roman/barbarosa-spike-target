@@ -92,6 +92,17 @@ also recreates the VM on its own when the built image changes, since Lima
 stores the instance config at creation and would otherwise keep booting the old
 disk after an edit to `worker.nix`.
 
+## The guest runs a different Claude Code
+
+The guest takes `claude-code` from nixpkgs, which lagged the laptop's install
+by 2.1.140 against 2.1.218 on the first boot. Every row records
+`claude_version`, so the skew is visible, but rows from the VM and rows from
+the laptop describe different binaries and belong in separate comparisons.
+
+The guest also starts with no `~/.claude` at all, so `config_digest` is the
+digest of empty input. That makes the VM the cleaner measurement environment:
+no global `CLAUDE.md` and no settings enter the system prompt.
+
 ## Cost
 
 The cost is wall time. The first invocation builds a qcow2 image and boots a
