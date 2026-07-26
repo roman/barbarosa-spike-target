@@ -2,7 +2,10 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SPIKE_RUN=(bash "$SCRIPT_DIR/spike-run.sh")
+# The ceiling is required of every run, so it belongs in the base invocation.
+# The value is irrelevant here: the stub claude reports whatever cost the case
+# needs and never approaches it.
+SPIKE_RUN=(bash "$SCRIPT_DIR/spike-run.sh" --max-budget-usd 5)
 
 pass_count=0
 fail_count=0
