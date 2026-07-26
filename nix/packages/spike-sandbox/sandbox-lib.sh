@@ -127,6 +127,16 @@ sandbox_check_token() {
     sandbox_die "CLAUDE_CODE_OAUTH_TOKEN spans multiple lines; it holds command output rather than a token"
   [[ $token == "${token#[[:space:]]}" && $token == "${token%[[:space:]]}" ]] ||
     sandbox_die "CLAUDE_CODE_OAUTH_TOKEN has leading or trailing whitespace"
+  # An API key here fails as a 401, and the tempting repair -- moving it to
+  # ANTHROPIC_API_KEY -- runs the spike on metered credits that never touch the
+  # subscription's window. That run bills real money and answers the allowance
+  # question with "it never ran out", so it is worth naming exactly.
+  [[ $token != sk-ant-api* ]] ||
+    sandbox_die "CLAUDE_CODE_OAUTH_TOKEN holds an API key (sk-ant-api…), which the OAuth endpoint rejects.
+               Do not move it to ANTHROPIC_API_KEY: that bills metered credits and never trips the
+               subscription's rate window, which is the thing S1 exists to measure.
+               Mint a subscription token with \`claude setup-token\` (it prints sk-ant-oat…)."
+
   # Deliberately loose: reject what a mis-capture looks like without pinning a
   # token format that Anthropic can change.
   [[ $token == sk-ant-* && ${#token} -ge 40 ]] ||
