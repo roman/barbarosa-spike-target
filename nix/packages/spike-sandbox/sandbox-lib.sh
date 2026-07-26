@@ -45,6 +45,9 @@ Optional:
   --out-dir          Host spike directory (default: $PWD/spikes/s1).
   --reset            Delete the worker VM first, so the run starts on a guest
                      no earlier session has touched.
+  --warm             Build the image, boot the worker and seed the repository,
+                     then stop without running the task. Used to take VM setup
+                     out of the way before timing concurrent runs.
 
 Requires CLAUDE_CODE_OAUTH_TOKEN in the environment. It is piped to the guest
 over stdin per run, so it stays out of argv and off the worker's disk.
@@ -68,7 +71,7 @@ sandbox_ssh() {
 sandbox_main() {
   : "${SANDBOX_LIMA_YAML:?internal: SANDBOX_LIMA_YAML not set by wrapper}"
 
-  local label="" task_file="" model="" permission_mode="" reset=""
+  local label="" task_file="" model="" permission_mode="" reset="" warm=""
   local out_dir="$PWD/spikes/s1"
 
   while [[ $# -gt 0 ]]; do
@@ -79,6 +82,7 @@ sandbox_main() {
       --permission-mode) permission_mode="${2:-}"; shift 2 ;;
       --out-dir) out_dir="${2:-}"; shift 2 ;;
       --reset) reset="yes"; shift ;;
+      --warm) warm="yes"; shift ;;
       -h | --help) sandbox_usage; exit 0 ;;
       *) sandbox_usage >&2; sandbox_die "unknown argument: $1" ;;
     esac
@@ -114,6 +118,14 @@ sandbox_main() {
   GUEST_PROJECT_DIR="$GUEST_HOME/$PROJECT_NAME"
 
   sandbox_seed_project
+
+  # Building the image, booting, and evaluating nixpkgs in the guest all happen
+  # before the measured interval, but they stagger when the interval starts. A
+  # batch that wants its runs live at the same moment warms each worker first.
+  if [[ -n $warm ]]; then
+    echo ">>> Warm: $INSTANCE ready"
+    return 0
+  fi
 
   local run_rc=0
   sandbox_run_spike "$label" "$TASK_FILE_REL" "$model" "$permission_mode" || run_rc=$?
@@ -323,7 +335,7 @@ sandbox_pull_branch() {
   (
     flock 9
     sandbox_git_ssh fetch -q "lima-$INSTANCE:$GUEST_PROJECT_DIR" "+$WORK_BRANCH:$WORK_BRANCH"
-  ) 9>"$PROJECT_ROOT/.git/barbarosa-fetch.lock" || rc=$?
+  ) 9>"$STATE_DIR/$PROJECT_NAME-fetch.lock" || rc=$?
 
   if [[ $rc -ne 0 ]]; then
     echo "warning: could not fetch '$WORK_BRANCH' from the VM" >&2

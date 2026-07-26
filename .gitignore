@@ -8,4 +8,5 @@ result-*
 # Raw spike captures: large, and transcripts carry absolute paths and whatever
 # the session was shown. The distilled ledger.jsonl is what gets committed.
 spikes/*/runs/
+spikes/*/batch/
 spikes/*/.ledger.lock

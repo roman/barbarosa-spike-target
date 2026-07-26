@@ -100,11 +100,16 @@ deletes the VM first. The wrapper also recreates it when the built image
 changes, since Lima stores the instance config at creation and would otherwise
 keep booting the old disk after an edit to `worker.nix`.
 
-Each VM holds its own nix store, so the first run under a new label downloads
-the closure that builds `spike-run` before any work starts. That lands in
-`wall_seconds`. Comparing a cold instance against a warm one measures the
-download, so a concurrency experiment wants every instance created first and
-the timed runs launched after.
+Each VM holds its own nix store, so the first run under a new label builds the
+image, boots, and evaluates nixpkgs before any work starts. None of that lands
+in `wall_seconds`, which brackets the `claude` call alone: across the runs
+recorded so far it sits within a second of the `duration_ms` the CLI reports
+for itself. What setup does change is *when* the measured interval begins, and
+by an amount nothing records.
+
+That only matters for a batch, where runs have to be live at the same moment.
+`--warm` builds the image, boots the worker and seeds the repository without
+running anything, so the setup happens before the clock starts.
 
 Instances accumulate one per label, at roughly 2.8 GB each. `limactl list` and
 `limactl delete <name>` are the cleanup.
