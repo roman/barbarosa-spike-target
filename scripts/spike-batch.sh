@@ -154,8 +154,14 @@ if [[ -f "$out_dir/ledger.jsonl" ]]; then
     # other recorded run was live at the same time. Naming cannot establish
     # that: a run from an earlier batch shares this task file and sits outside
     # the labels of this batch while having been anything but solo.
+    # Output tokens are read from modelUsage rather than the top-level usage,
+    # which a run stopped by its spend ceiling reports as all zeros while
+    # modelUsage still carries the real figures. Filtering on the zeroed field
+    # dropped those runs out of the batch entirely, so a stopped run went
+    # uncounted instead of reported.
     [ .[]
-      | select(.started_at and .wall_seconds and .raw.duration_api_ms and (.usage.output_tokens // 0) > 0)
+      | select(.started_at and .wall_seconds)
+      | . + {_out: ([ (.model_usage // {}) | to_entries[] | .value.outputTokens ] | add // 0)}
       | . + {_s: (.started_at | fromdateiso8601)}
       | . + {_e: (._s + .wall_seconds)} ] as $all
     | [ $all[] as $r
@@ -168,7 +174,7 @@ if [[ -f "$out_dir/ledger.jsonl" ]]; then
     | [ $tagged[] | select((.label as $l | $labels | index($l)) and .started_at >= $since) ] as $rows
     | [ $tagged[] | select(.task_file | endswith($task))
                   | select((.label as $l | $labels | index($l)) | not) ] as $prior
-    | [ $prior[] | select(._solo) ] as $solo
+    | [ $prior[] | select(._solo and ._out > 0 and .raw.duration_api_ms) ] as $solo
     # Milliseconds per output token rather than per turn: num_turns undercounts
     # badly on a run that errored, and output tokens are what a runaway spends.
     | (($rows | length) as $n
@@ -177,10 +183,11 @@ if [[ -f "$out_dir/ledger.jsonl" ]]; then
          [ "recorded \($n) of \($expected) runs",
            "rate-limited (api_error_status 429): \($rows | map(select(.api_error_status == 429)) | length)",
            "errored: \($rows | map(select(.is_error == true)) | length)",
-           ( $rows | map("  \(.label): \((.raw.duration_api_ms / .usage.output_tokens * 100 | round) / 100) api-ms per output token, \(.usage.output_tokens) output tokens")
+           "stopped by spend ceiling: \($rows | map(select(.subtype == "error_max_budget_usd")) | length)",
+           ( $rows | map("  \(.label): \(if ._out > 0 and .raw.duration_api_ms then "\((.raw.duration_api_ms / ._out * 100 | round) / 100) api-ms per output token, \(._out) output tokens" else "no rate (\(._out) output tokens)" end)\(if .subtype == "error_max_budget_usd" then "  [hit $\(.max_budget_usd) ceiling at $\(.total_cost_usd)]" else "" end)")
                    | join("\n") ),
            ( if ($solo | length) > 0
-             then "solo baseline for this task: \($solo | map(.raw.duration_api_ms / .usage.output_tokens) | add / length * 100 | round / 100) api-ms per output token over \($solo | length) run(s) that overlapped nothing"
+             then "solo baseline for this task: \($solo | map(.raw.duration_api_ms / ._out) | add / length * 100 | round / 100) api-ms per output token over \($solo | length) run(s) that overlapped nothing"
              else "no solo run of this task recorded\(if ($prior | length) > 0 then " (\($prior | length) earlier run(s) exist but each overlapped another, so none is a baseline)" else "" end); without one the numbers above have nothing to be slower than" end ),
            ( if $n < 2
              then "FEWER THAN 2 RUNS RECORDED — nothing here speaks to A1"

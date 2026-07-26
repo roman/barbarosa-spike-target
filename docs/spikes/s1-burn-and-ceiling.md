@@ -185,6 +185,37 @@ code. A per-job output ceiling belongs in the MVP, ahead of the governor: it
 needs no rate-limit intelligence, and it bounds the damage a single runaway
 session can do to every other worker.
 
+## The spend ceiling holds, with a gap
+
+`--max-budget-usd` was measured against a 5-cent ceiling rather than assumed,
+since the CLI describes it as a limit on API spend and a subscription bills
+nothing. It fires:
+
+```
+subtype: "error_max_budget_usd"   exit 1   1 turn   8 seconds
+max_budget_usd: 0.05   total_cost_usd: 0.0760845
+```
+
+Three things follow.
+
+The signal is machine-readable, and it is `subtype`, which had until now
+reported only response shape. `terminal_reason` stayed null, so a governor
+reads `subtype` for this and `api_error_status` for a rate limit.
+
+The check runs between turns, not inside one. The run stopped having spent 52%
+more than its ceiling allowed. The overshoot is bounded by whatever one
+response can cost, and a response can reach 32,000 output tokens, so a ceiling
+only constrains a runaway if it sits below the cost of a few maximal responses.
+Against the two sessions that emptied a window, a $1 ceiling would have stopped
+the third such response and saved nothing; a 50-cent ceiling would have stopped
+the first and saved two thirds.
+
+A stopped run reports its top-level `usage` as all zeros while `modelUsage`
+still carries the real figures, 313 output tokens and 18,758 of cache creation
+here. Anything reading `usage` treats the run as free. The batch report was
+filtering on that field and dropped such runs out of the batch entirely, so a
+run stopped by its ceiling went uncounted rather than reported.
+
 ## Results
 
 ### s1-01 — build the transcript usage parser
