@@ -41,9 +41,36 @@ Optional:
 EOF
 }
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 die() {
   echo "spike-run: $1" >&2
   exit 2
+}
+
+# Resolved rather than assumed adjacent: spike-run is also installed as its own
+# store path, where the poller is a separate derivation rather than a file
+# sitting beside this one.
+window_poller="${SPIKE_WINDOW:-$script_dir/spike-window.sh}"
+
+# The rate window is not denominated in dollars on this plan, so what a job
+# takes from it can only be read in the window's own units, either side of the
+# run. A poll that fails records its failure and leaves the run alone: the run
+# spends allowance that no retry gives back, and a missing reading is a gap in
+# the calibration rather than a reason to skip the work.
+poll_window() {
+  local snapshot="" stderr_file
+  stderr_file=$(mktemp)
+  snapshot=$(bash "$window_poller" 2>"$stderr_file") || true
+  if jq -e 'type == "object"' <<<"$snapshot" >/dev/null 2>&1; then
+    printf '%s' "$snapshot"
+  else
+    # Carrying the poller's own diagnostics, without which a worker holding no
+    # token and a worker holding no route to the API fail identically.
+    jq -n -c --arg error "spike-window produced no snapshot" \
+      --rawfile stderr "$stderr_file" '{error: $error, stderr: $stderr}'
+  fi
+  rm -f "$stderr_file"
 }
 
 # Reports whether a variable was set without echoing its value: the auth
@@ -133,6 +160,8 @@ mkdir -p "$run_dir"
 
 echo "spike-run: $label -> $run_dir" >&2
 
+window_before=$(poll_window)
+
 start_epoch=$(date +%s)
 exit_code=0
 (
@@ -145,6 +174,46 @@ exit_code=0
     --max-budget-usd "$max_budget_usd"
 ) </dev/null >"$run_dir/result.json" 2>"$run_dir/stderr.log" || exit_code=$?
 end_epoch=$(date +%s)
+
+window_after=$(poll_window)
+
+window_delta=$(jq -n -c \
+  --argjson before "$window_before" \
+  --argjson after "$window_after" '
+  # A window that reset between the two polls makes the difference a fiction:
+  # the reading restarts near zero and the run appears to have handed tokens
+  # back. Gated on the reset instant holding still rather than on the sign, so
+  # a small run that straddles a boundary is not read as valid either.
+  #
+  # Compared with a tolerance because the endpoint stamps resets_at per
+  # request, to the microsecond: two polls of one unmoved window report times
+  # a fraction of a second apart. A genuine reset moves it by five hours.
+  # Anything unparseable yields null, so a changed timestamp format costs the
+  # deltas rather than the run.
+  def epoch($t):
+    if ($t | type) != "string" then null
+    else try ($t | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601) catch null
+    end;
+  # Every branch is guarded down to a type rather than a truthiness, because a
+  # window reported as something other than an object makes `.resets_at` an
+  # uncaught error, and an uncaught error here costs the whole ledger row for a
+  # run whose allowance is already spent.
+  def taken($window):
+    $before[$window] as $b
+    | $after[$window] as $a
+    | if ($b | type) != "object" or ($a | type) != "object" then null
+      else
+        epoch($b.resets_at) as $b_at
+        | epoch($a.resets_at) as $a_at
+        | if $b_at == null or $a_at == null then null
+          elif (($a_at - $b_at) | if . < 0 then -. else . end) > 120 then null
+          elif ($b.utilization | type) != "number"
+               or ($a.utilization | type) != "number" then null
+          else ($a.utilization - $b.utilization)
+          end
+      end;
+  {five_hour: taken("five_hour"), seven_day: taken("seven_day")}') ||
+  window_delta='{"five_hour": null, "seven_day": null}'
 
 # Located by session id rather than by deriving the directory name from the
 # repo path: that cwd-to-directory encoding is undocumented and version-local.
@@ -187,6 +256,9 @@ jq -n -c \
   --argjson exit_code "$exit_code" \
   --argjson wall_seconds "$((end_epoch - start_epoch))" \
   --argjson transcript_lines "$transcript_lines" \
+  --argjson window_before "$window_before" \
+  --argjson window_after "$window_after" \
+  --argjson window_delta "$window_delta" \
   --argjson raw "$raw" \
   '{
      label: $label,
@@ -221,6 +293,9 @@ jq -n -c \
      usage: $raw.usage,
      model_usage: $raw.modelUsage,
      total_cost_usd: $raw.total_cost_usd,
+     window_before: $window_before,
+     window_after: $window_after,
+     window_delta: $window_delta,
      raw: $raw
    }' >"$run_dir/row.json"
 
@@ -229,6 +304,6 @@ jq -n -c \
 # row also survives in its own run directory, so a damaged ledger is rebuildable.
 flock "$out_dir/.ledger.lock" cat "$run_dir/row.json" >>"$out_dir/ledger.jsonl"
 
-jq -c '{label, exit_code, is_error, subtype, wall_seconds, transcript_lines, usage}' "$run_dir/row.json" >&2
+jq -c '{label, exit_code, is_error, subtype, wall_seconds, transcript_lines, usage, window_delta}' "$run_dir/row.json" >&2
 
 exit "$exit_code"

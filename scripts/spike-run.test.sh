@@ -7,6 +7,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # needs and never approaches it.
 SPIKE_RUN=(bash "$SCRIPT_DIR/spike-run.sh" --max-budget-usd 5)
 
+# No case may reach the live usage endpoint. The suite would spend rate window
+# it is not measuring, and results would turn on whether the host running the
+# tests happens to be logged in. Cases that exercise the poll point
+# SPIKE_WINDOW at a stub; every other case gets this, which resolves to
+# nothing.
+export SPIKE_WINDOW="$SCRIPT_DIR/no-such-window-poller"
+
 pass_count=0
 fail_count=0
 declare -a failures=()
@@ -380,6 +387,248 @@ test_concurrent() {
   assert_eq "concurrent: 20 distinct labels" "20" "$distinct"
 }
 
+# Write a stub poller to $1, to be named in SPIKE_WINDOW. It answers from
+# WINDOW_STUB_BEFORE on its first call and WINDOW_STUB_AFTER on its second,
+# counting calls in a file, and exits non-zero when the snapshot it returns
+# carries an error — the real poller's contract.
+install_window_stub() {
+  local stub="$1"
+  mkdir -p "$(dirname "$stub")"
+  cat >"$stub" <<'STUBEOF'
+#!/usr/bin/env bash
+counter="${WINDOW_STUB_COUNTER:?}"
+calls=0
+[[ -f "$counter" ]] && calls=$(<"$counter")
+calls=$((calls + 1))
+printf '%s' "$calls" >"$counter"
+
+if [[ $calls -eq 1 ]]; then
+  snapshot="${WINDOW_STUB_BEFORE:-}"
+else
+  snapshot="${WINDOW_STUB_AFTER:-}"
+fi
+
+printf '%s\n' "$snapshot"
+if [[ -z "$snapshot" ]] || jq -e '.error != null' <<<"$snapshot" >/dev/null 2>&1; then
+  exit 1
+fi
+STUBEOF
+  chmod +x "$stub"
+}
+
+window_snapshot() {
+  local utilization="$1" resets_at="$2"
+  jq -n -c --argjson u "$utilization" --arg r "$resets_at" \
+    '{polled_at: "2026-07-26T09:00:00Z", token_source: "credentials", error: null,
+      five_hour: {utilization: $u, resets_at: $r},
+      # Jitter varies per poll here too, the way the live endpoint reports it.
+      seven_day: {utilization: 12, resets_at: "2026-07-28T23:00:00.\($u)0000+00:00"},
+      limits: [], raw: {}}'
+}
+
+# ---------------------------------------------------------------------------
+# Case 8: the window is read either side of the run, and the delta recorded
+# ---------------------------------------------------------------------------
+test_window_delta() {
+  local tmp
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' RETURN
+
+  local bin_dir="$tmp/bin" claude_cfg="$tmp/cfg" repo="$tmp/repo" out_dir="$tmp/out"
+  local task="$tmp/task.txt" poller="$tmp/window-stub.sh"
+  install_stub "$bin_dir"
+  install_window_stub "$poller"
+  mkdir -p "$repo" "$claude_cfg"
+  echo "Do the thing." >"$task"
+
+  # The same reset instant, reported twice with the sub-second jitter the live
+  # endpoint applies per request. Compared as strings these never match, and
+  # every delta comes back null.
+  local rc=0
+  PATH="$bin_dir:$PATH" CLAUDE_CONFIG_DIR="$claude_cfg" \
+    CLAUDE_STUB_OUTPUT='{"type":"result","subtype":"success","is_error":false}' \
+    WINDOW_STUB_COUNTER="$tmp/counter" \
+    WINDOW_STUB_BEFORE="$(window_snapshot 10 "2026-07-26T12:50:00.062819+00:00")" \
+    WINDOW_STUB_AFTER="$(window_snapshot 14 "2026-07-26T12:50:00.727008+00:00")" \
+    SPIKE_WINDOW="$poller" \
+    "${SPIKE_RUN[@]}" \
+      --label test-window --task-file "$task" --repo "$repo" \
+      --model sonnet --permission-mode acceptEdits --out-dir "$out_dir" \
+      >/dev/null 2>/dev/null || rc=$?
+
+  local ledger="$out_dir/ledger.jsonl"
+  if [[ ! -f "$ledger" ]]; then
+    _fail "window: ledger exists" "yes" "no"
+    return
+  fi
+
+  local row
+  row=$(cat "$ledger")
+  assert_eq "window: run succeeded"        "0"    "$rc"
+  assert_eq "window: before utilization"   "true" "$(jq -r '.window_before.five_hour.utilization == 10' <<<"$row")"
+  assert_eq "window: after utilization"    "true" "$(jq -r '.window_after.five_hour.utilization == 14'  <<<"$row")"
+  assert_eq "window: five_hour delta"      "true" "$(jq -r '.window_delta.five_hour == 4'               <<<"$row")"
+  assert_eq "window: seven_day delta"      "true" "$(jq -r '.window_delta.seven_day == 0'               <<<"$row")"
+}
+
+# ---------------------------------------------------------------------------
+# Case 9: the window resets mid-run, so the difference means nothing
+# ---------------------------------------------------------------------------
+test_window_reset_boundary() {
+  local tmp
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' RETURN
+
+  local bin_dir="$tmp/bin" claude_cfg="$tmp/cfg" repo="$tmp/repo" out_dir="$tmp/out"
+  local task="$tmp/task.txt" poller="$tmp/window-stub.sh"
+  install_stub "$bin_dir"
+  install_window_stub "$poller"
+  mkdir -p "$repo" "$claude_cfg"
+  echo "Do the thing." >"$task"
+
+  PATH="$bin_dir:$PATH" CLAUDE_CONFIG_DIR="$claude_cfg" \
+    CLAUDE_STUB_OUTPUT='{"type":"result","subtype":"success","is_error":false}' \
+    WINDOW_STUB_COUNTER="$tmp/counter" \
+    WINDOW_STUB_BEFORE="$(window_snapshot 96 "2026-07-26T12:49:59+00:00")" \
+    WINDOW_STUB_AFTER="$(window_snapshot 3 "2026-07-26T17:49:59+00:00")" \
+    SPIKE_WINDOW="$poller" \
+    "${SPIKE_RUN[@]}" \
+      --label test-window-reset --task-file "$task" --repo "$repo" \
+      --model sonnet --permission-mode acceptEdits --out-dir "$out_dir" \
+      >/dev/null 2>/dev/null || true
+
+  local row
+  row=$(cat "$out_dir/ledger.jsonl")
+  # 3 minus 96 is not what the run took from the window; it is a new window.
+  assert_eq "window-reset: five_hour delta null" "null" "$(jq -r '.window_delta.five_hour' <<<"$row")"
+  assert_eq "window-reset: seven_day delta kept" "true" "$(jq -r '.window_delta.seven_day == 0' <<<"$row")"
+  assert_eq "window-reset: before still recorded" "true" \
+    "$(jq -r '.window_before.five_hour.utilization == 96' <<<"$row")"
+}
+
+# ---------------------------------------------------------------------------
+# Case 10: a poll that fails does not take the run with it
+# ---------------------------------------------------------------------------
+test_window_poll_failure() {
+  local tmp
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' RETURN
+
+  local bin_dir="$tmp/bin" claude_cfg="$tmp/cfg" repo="$tmp/repo" out_dir="$tmp/out"
+  local task="$tmp/task.txt" poller="$tmp/window-stub.sh"
+  install_stub "$bin_dir"
+  install_window_stub "$poller"
+  mkdir -p "$repo" "$claude_cfg"
+  echo "Do the thing." >"$task"
+
+  local failed_snapshot
+  failed_snapshot=$(jq -n -c '{polled_at: "2026-07-26T09:00:00Z", token_source: "credentials",
+                               error: "HTTP 401", five_hour: null, seven_day: null,
+                               limits: null, raw: {}}')
+
+  local rc=0
+  PATH="$bin_dir:$PATH" CLAUDE_CONFIG_DIR="$claude_cfg" \
+    CLAUDE_STUB_OUTPUT='{"type":"result","subtype":"success","is_error":false}' \
+    WINDOW_STUB_COUNTER="$tmp/counter" \
+    WINDOW_STUB_BEFORE="$failed_snapshot" \
+    WINDOW_STUB_AFTER="$(window_snapshot 14 "2026-07-26T12:49:59+00:00")" \
+    SPIKE_WINDOW="$poller" \
+    "${SPIKE_RUN[@]}" \
+      --label test-window-fail --task-file "$task" --repo "$repo" \
+      --model sonnet --permission-mode acceptEdits --out-dir "$out_dir" \
+      >/dev/null 2>/dev/null || rc=$?
+
+  local row
+  row=$(cat "$out_dir/ledger.jsonl")
+  assert_eq "window-fail: run still succeeded" "0"        "$rc"
+  assert_eq "window-fail: error recorded"      "HTTP 401" "$(jq -r '.window_before.error' <<<"$row")"
+  assert_eq "window-fail: delta null"          "null"     "$(jq -r '.window_delta.five_hour' <<<"$row")"
+}
+
+# ---------------------------------------------------------------------------
+# Case 11: no poller resolves at all — the suite default
+# ---------------------------------------------------------------------------
+test_window_poller_missing() {
+  local tmp
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' RETURN
+
+  local bin_dir="$tmp/bin" claude_cfg="$tmp/cfg" repo="$tmp/repo" out_dir="$tmp/out"
+  local task="$tmp/task.txt"
+  install_stub "$bin_dir"
+  mkdir -p "$repo" "$claude_cfg"
+  echo "Do the thing." >"$task"
+
+  local rc=0
+  PATH="$bin_dir:$PATH" CLAUDE_CONFIG_DIR="$claude_cfg" \
+    CLAUDE_STUB_OUTPUT='{"type":"result","subtype":"success","is_error":false}' \
+    "${SPIKE_RUN[@]}" \
+      --label test-window-absent --task-file "$task" --repo "$repo" \
+      --model sonnet --permission-mode acceptEdits --out-dir "$out_dir" \
+      >/dev/null 2>/dev/null || rc=$?
+
+  local ledger="$out_dir/ledger.jsonl"
+  if [[ ! -f "$ledger" ]]; then
+    _fail "window-absent: row appended" "yes" "no"
+    return
+  fi
+
+  local row
+  row=$(cat "$ledger")
+  assert_eq "window-absent: run still succeeded" "0"    "$rc"
+  assert_ne "window-absent: error recorded"      "null" "$(jq -r '.window_before.error' <<<"$row")"
+  # Without the poller's own words, a worker holding no token and a worker with
+  # no route to the API leave identical rows.
+  assert_ne "window-absent: stderr carried"      ""     "$(jq -r '.window_before.stderr' <<<"$row")"
+}
+
+# ---------------------------------------------------------------------------
+# Case 12: a snapshot whose windows are not objects
+# ---------------------------------------------------------------------------
+test_window_snapshot_malformed() {
+  local tmp
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' RETURN
+
+  local bin_dir="$tmp/bin" claude_cfg="$tmp/cfg" repo="$tmp/repo" out_dir="$tmp/out"
+  local task="$tmp/task.txt" poller="$tmp/window-stub.sh"
+  install_stub "$bin_dir"
+  install_window_stub "$poller"
+  mkdir -p "$repo" "$claude_cfg"
+  echo "Do the thing." >"$task"
+
+  # The endpoint reporting a bare number where an object was, which reaches the
+  # delta as `42 | .resets_at` — an uncaught jq error that would take the whole
+  # row with it, for a run whose allowance has already been spent.
+  local scalar_windows='{"polled_at":"2026-07-26T09:00:00Z","token_source":"credentials",'
+  scalar_windows+='"error":null,"five_hour":42,"seven_day":"12%","raw":{}}'
+
+  local rc=0
+  PATH="$bin_dir:$PATH" CLAUDE_CONFIG_DIR="$claude_cfg" \
+    CLAUDE_STUB_OUTPUT='{"type":"result","subtype":"success","is_error":false}' \
+    WINDOW_STUB_COUNTER="$tmp/counter" \
+    WINDOW_STUB_BEFORE="$scalar_windows" \
+    WINDOW_STUB_AFTER="$scalar_windows" \
+    SPIKE_WINDOW="$poller" \
+    "${SPIKE_RUN[@]}" \
+      --label test-window-malformed --task-file "$task" --repo "$repo" \
+      --model sonnet --permission-mode acceptEdits --out-dir "$out_dir" \
+      >/dev/null 2>/dev/null || rc=$?
+
+  local ledger="$out_dir/ledger.jsonl"
+  if [[ ! -f "$ledger" ]]; then
+    _fail "window-malformed: row appended" "yes" "no"
+    return
+  fi
+
+  local row
+  row=$(cat "$ledger")
+  assert_eq "window-malformed: run still succeeded" "0"    "$rc"
+  assert_eq "window-malformed: five_hour delta null" "null" "$(jq -r '.window_delta.five_hour' <<<"$row")"
+  assert_eq "window-malformed: seven_day delta null" "null" "$(jq -r '.window_delta.seven_day' <<<"$row")"
+  assert_eq "window-malformed: snapshot kept"        "42"   "$(jq -r '.window_before.five_hour' <<<"$row")"
+}
+
 # ---------------------------------------------------------------------------
 # Run all cases
 # ---------------------------------------------------------------------------
@@ -390,6 +639,11 @@ test_missing_args
 test_empty_task
 test_repo_contains_outdir
 test_concurrent
+test_window_delta
+test_window_reset_boundary
+test_window_poll_failure
+test_window_poller_missing
+test_window_snapshot_malformed
 
 echo ""
 printf 'Results: %d passed, %d failed\n' "$pass_count" "$fail_count"
