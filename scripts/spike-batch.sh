@@ -146,27 +146,42 @@ if [[ -f "$out_dir/ledger.jsonl" ]]; then
     --arg since "$batch_start" \
     --arg task "$task_file" \
     --argjson expected "$count" '
+    # Every row gets its interval, then a solo flag decided by whether any
+    # other recorded run was live at the same time. Naming cannot establish
+    # that: a run from an earlier batch shares this task file and sits outside
+    # the labels of this batch while having been anything but solo.
+    [ .[]
+      | select(.started_at and .wall_seconds and .raw.duration_api_ms and (.usage.output_tokens // 0) > 0)
+      | . + {_s: (.started_at | fromdateiso8601)}
+      | . + {_e: (._s + .wall_seconds)} ] as $all
+    | [ $all[] as $r
+        | $r + {_solo: ([ $all[]
+                          | select(.session_id != $r.session_id and ._s < $r._e and $r._s < ._e) ]
+                        | length == 0)} ] as $tagged
     # Membership rather than a prefix test, so PREFIX-1 does not also collect
     # PREFIX-10, and the timestamp keeps an earlier batch reusing these labels
     # out of the arithmetic.
-    [ .[] | select((.label as $l | $labels | index($l)) and .started_at >= $since) ] as $rows
-    | [ .[] | select(.task_file | endswith($task)) | select((.label as $l | $labels | index($l)) | not) ] as $solo
-    | ($rows | length) as $n
-    | (if $n == 0 then "no rows recorded for this batch"
+    | [ $tagged[] | select((.label as $l | $labels | index($l)) and .started_at >= $since) ] as $rows
+    | [ $tagged[] | select(.task_file | endswith($task))
+                  | select((.label as $l | $labels | index($l)) | not) ] as $prior
+    | [ $prior[] | select(._solo) ] as $solo
+    # Milliseconds per output token rather than per turn: num_turns undercounts
+    # badly on a run that errored, and output tokens are what a runaway spends.
+    | (($rows | length) as $n
+       | if $n == 0 then "no rows recorded for this batch"
        else
          [ "recorded \($n) of \($expected) runs",
            "rate-limited (api_error_status 429): \($rows | map(select(.api_error_status == 429)) | length)",
            "errored: \($rows | map(select(.is_error == true)) | length)",
-           ( $rows | map("  \(.label): \((.raw.duration_api_ms / .raw.num_turns) | round) api-ms/turn over \(.raw.num_turns) turns")
+           ( $rows | map("  \(.label): \((.raw.duration_api_ms / .usage.output_tokens * 100 | round) / 100) api-ms per output token, \(.usage.output_tokens) output tokens")
                    | join("\n") ),
            ( if ($solo | length) > 0
-             then "solo baseline for this task: \($solo | map((.raw.duration_api_ms / .raw.num_turns)) | add / length | round) api-ms/turn over \($solo | length) run(s)"
-             else "no solo run of this task recorded; without one the numbers above have nothing to be slower than" end ),
+             then "solo baseline for this task: \($solo | map(.raw.duration_api_ms / .usage.output_tokens) | add / length * 100 | round / 100) api-ms per output token over \($solo | length) run(s) that overlapped nothing"
+             else "no solo run of this task recorded\(if ($prior | length) > 0 then " (\($prior | length) earlier run(s) exist but each overlapped another, so none is a baseline)" else "" end); without one the numbers above have nothing to be slower than" end ),
            ( if $n < 2
              then "FEWER THAN 2 RUNS RECORDED — nothing here speaks to A1"
-             elif ($rows | map((.started_at | fromdateiso8601) + .wall_seconds) | min)
-                > ($rows | map(.started_at | fromdateiso8601) | max)
-             then "all \($n) runs overlapped for \((($rows | map((.started_at | fromdateiso8601) + .wall_seconds) | min) - ($rows | map(.started_at | fromdateiso8601) | max)))s"
+             elif ($rows | map(._e) | min) > ($rows | map(._s) | max)
+             then "all \($n) runs overlapped for \((($rows | map(._e) | min) - ($rows | map(._s) | max)))s"
              else "NO COMMON OVERLAP — they ran in sequence, so this says nothing about A1" end )
          ] | join("\n")
        end)' "$out_dir/ledger.jsonl" || echo "(report failed; rows are in $out_dir/ledger.jsonl)"
