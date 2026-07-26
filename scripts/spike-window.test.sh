@@ -281,12 +281,15 @@ test_http_error() {
   local bin_dir="$tmp/bin"
   install_curl_stub "$bin_dir"
 
-  local rc=0 snapshot
+  local rc=0 snapshot stderr_file="$tmp/stderr.txt"
   snapshot=$(PATH="$bin_dir:$PATH" CLAUDE_CODE_OAUTH_TOKEN="tok" \
     CURL_STUB_BODY='{"error":{"type":"authentication_error"}}' CURL_STUB_STATUS="401" \
-    bash "$SPIKE_WINDOW" 2>/dev/null) || rc=$?
+    bash "$SPIKE_WINDOW" 2>"$stderr_file") || rc=$?
 
   assert_nonzero_exit "http-error: non-zero exit" "$rc"
+  # A caller filtering for the utilization alone gets a null and no reason,
+  # which is how a dead poll survives five minutes of sampling unnoticed.
+  assert_contains "http-error: stderr names it" "401" "$(cat "$stderr_file")"
   assert_contains "http-error: error names status" "401" "$(jq -r '.error' <<<"$snapshot")"
   # The body is the only record of how the endpoint refuses, and it is
   # undocumented, so it survives even though the reading is unusable.

@@ -99,7 +99,10 @@ emit() {
        seven_day: $raw.seven_day,
        raw: $raw
      }'
-  [[ -z $error ]] || exit 1
+  # Also said out loud, because a caller filtering the snapshot for the figure
+  # it wanted sees a column of nulls and no reason for them. A measuring
+  # instrument that has stopped measuring has to be able to say so.
+  [[ -z $error ]] || { echo "spike-window: $error" >&2; exit 1; }
 }
 
 # The token goes in on stdin as a curl config file. Passing it as -H would put
