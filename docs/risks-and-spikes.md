@@ -34,7 +34,7 @@ Measured against real runs; the numbers are in
 | ID | Status |
 |----|--------|
 | A1 | **Refuted at three workers.** Three concurrent sessions cost 0.95x what a fitted solo model predicts. Untested at four, since the four-worker batch was cut short by an exhausted window rather than by a concurrency cap. |
-| A2 | **Bounded.** One window on the 5x tier absorbed 442,077 output tokens and 5.2M cache reads across about three hours before rejecting further work. |
+| A2 | **Held, and now measured in the window's own units.** One job of the shape this project runs takes 5% of a five-hour window, so a window holds about twenty of them. One window on the 5x tier absorbed 442,077 output tokens and 5.2M cache reads across about three hours before rejecting further work; the two figures do not reconcile, and [usage-oracle.md](usage-oracle.md) records why. |
 | A3 | **Refuted.** The rejection carries no reset field. The time appears only inside the prose of `result`, as a clock time with no date or offset. |
 | A4, A5 | Untested. Both still need the session-portability spike. |
 | A6 | Held so far. The token crosses on stdin and appears in no argv or file, though nothing has yet audited the worker during a run. |

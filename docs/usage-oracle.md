@@ -81,10 +81,10 @@ own credential, which sits inside the posture
 ## Calibration this makes cheap
 
 Polling utilization on either side of a job measures what that job took from
-the window, in the window's own units. A handful of jobs across different token
-mixes would answer the question the ledger cannot: whether output tokens, cache
-reads, or something else drives the window, and how far the notional dollar
-figure diverges from it.
+the window, in the window's own units. That measurement now exists for one job;
+it is [below](#what-one-job-takes). A handful more across different token mixes
+would answer what one cannot: whether output tokens, cache reads, or something
+else drives the window, and how far the notional dollar figure diverges from it.
 
 `spike-run` now polls either side of every run and records `window_before`,
 `window_after` and `window_delta` in the ledger row. The delta is null when the
@@ -113,9 +113,10 @@ runs across one window and divide, or use tasks large enough that the quantum
 stops dominating.
 
 **The figure has to be fresh.** ccstatusline caches this endpoint for 180
-seconds, which suggests the number may lag the work it reports. If aggregation
-trails the run, every delta reads low, plausibly and wrongly. Poll, wait, poll
-again with nothing running, and see whether the reading moves.
+seconds, which suggested the number might lag the work it reports; if
+aggregation trailed the run, every delta would read low, plausibly and wrongly.
+It does not. A thirty-minute tail after `cal-01` is described below, and the
+figure was already final one second after the job exited.
 
 ## What polling it repeatedly showed
 
@@ -160,21 +161,88 @@ calibration delta; it is the same size as the signal.
 
 **The figure moves in steps, not continuously.** It held at 30.0 for six polls
 across two and a half minutes, then jumped two points at once, then held again.
-Whether that is periodic aggregation or simply bursty neighbours cannot be
-separated while the neighbours are running, and the dense probe that would have
-told them apart is the one the endpoint refused. It matters either way: a delta
-taken from two polls minutes apart can straddle a step that belongs to work
-outside the run.
+The steps are the neighbours, not the endpoint: on a quiet account the same
+probe holds one value for as long as it is asked, and a job's cost appears
+within a second of the job exiting. A delta taken from two polls minutes apart
+can still straddle a step that belongs to work outside the run, which is an
+argument about who else is running rather than about how the figure is
+published.
+
+## What one job takes
+
+The account was quiet on 2026-08-04 for the first time since this document was
+started, and the calibration finally ran. `cal-01` asked for a caching front end
+to this endpoint — a task of the same shape as the earlier `s1-02` — and ran
+alone in a worker VM for 668 seconds across 24 turns. The five-hour figure went
+from 46% to 51%.
+
+Five points bought 35,560 output tokens, 1,022,361 cache reads, 50,197 cache
+writes and 25 fresh input tokens, at a notional $1.11.
+
+At that mix one point of the five-hour window is roughly 7,100 output tokens and
+200,000 cache reads, and the whole window is about twenty such jobs. Every
+governor threshold has been waiting on a number of this kind. It also corrects
+one this document carried: the estimate that a 30,000-token run was "worth
+perhaps seven points" was high by about 40%.
+
+Read it as an order of magnitude rather than a coefficient. One point of quantum
+error on a delta of five is 20% before anything else, and a single token mix
+cannot say which token drives the window.
+
+It does not reconcile with the one ceiling ever observed, and the gap is worth
+recording. That window refused work after 442,077 output tokens and 5.2M cache
+reads. At `cal-01`'s rate those output tokens are 62 points and those cache
+reads are 25, and no non-negative weighting of the two reaches 100 from there
+while also fitting `cal-01`. Either the window weights a deliberation-heavy mix
+more than a cache-heavy one, or — the simpler reading, and the one I would bet
+on — that window was already carrying usage the ledger never saw, from the
+interactive sessions the same account was running all afternoon. Two jobs with
+deliberately opposite mixes, on an account as quiet as this one, would separate
+them.
+
+**The seven-day window did not move at all.** Its delta was zero for a job that
+took five points of the five-hour figure, which is what the quantum predicts: a
+week holds enough five-hour windows that one job sits far below one percent of
+it. Single-job calibration can only be done against the five-hour number.
+
+## What the tail showed
+
+Thirty minutes of polling at ninety-second intervals followed `cal-01`, with
+nothing else running.
+
+**The figure does not lag.** The first poll after the job exited already read
+51.0, and it held at exactly 51.0 for eighteen consecutive polls across
+twenty-seven minutes. Whatever ccstatusline's 180-second cache is for, it is not
+covering for a slow aggregator. A before/after delta can be trusted to have
+caught the whole job.
+
+**The scheduled reset lands where it says it will.** `resets_at` had been
+reporting `05:40:00` all evening; the poll at `05:39:10` was refused, and the
+poll at `05:40:40` read 0.0. The anchor is worth trusting to the minute.
+
+**A window that has reset reports a null `resets_at`.** Not a stale timestamp,
+and not the next one: `utilization` comes back `0.0` and `resets_at` comes back
+`null`, on both the `five_hour` object and the matching `session` entry in
+`limits`. The schedule appears to exist only once the window has been touched.
+Anything computing time-until-reset meets `null` precisely when the window is
+empty, which is exactly when it is safe to dispatch — a governor that treats the
+null as an error refuses to work at the best moment it will ever have.
+
+**The poll limit counts requests, not rate.** Sixteen consecutive polls
+succeeded at thirty-second spacing and eighteen at ninety-second spacing before
+the same HTTP 429. Tripling the interval bought two more readings, so this is a
+small bucket with a slow refill rather than a rate the caller can stay under by
+slowing down. A governor cannot poll its way around it; it has to cache.
 
 ### Open questions
 
-- Does reading this endpoint itself count against the window? If it does, the
-  before-poll is the first thing in the window it is trying to measure.
-- What does it report for a window that has expired but not been used since:
-  stale utilization against a past `resets_at`, or zero?
-- Is the step pattern periodic aggregation or bursty load? Answering it needs a
-  quiet account and a poll interval the endpoint tolerates, which puts the
-  floor near thirty seconds and the resolution near a step.
-- What is the actual shape of the poll limit? Three fast requests then a
-  four-minute lockout looks like a small token bucket, but two probes at two
-  intervals do not pin it down.
+- Does reading this endpoint itself count against the window? Seventeen polls
+  across ten minutes left the figure at 45.0 throughout, so if it costs
+  anything, it costs less than the quantum can see.
+- What is the bucket's capacity and refill rate? Two probes bracket the capacity
+  near sixteen to eighteen requests, and nothing measures the refill except one
+  observation of a single request recovering at roughly four-minute intervals.
+- Does the window weight generation above cache reads? The `cal-01` delta and
+  the observed ceiling do not fit one weighting, and two jobs with opposite
+  mixes would say whether that is the window's arithmetic or unrecorded
+  neighbours.
