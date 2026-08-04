@@ -33,6 +33,11 @@ total_out=0
 total_cache=0
 cost_parts=()
 fh_parts=()
+# The ratio's numerator is not the cost column's total. Most rows in this ledger
+# predate window polling, so dividing every row's cost by the points only some
+# of them reported inflates the answer several-fold. Only rows carrying both
+# halves may contribute to the ratio.
+ratio_cost_parts=()
 
 if [[ -s "$ledger" ]]; then
   while IFS=$'\t' read -r lbl mdl wl it ot ct cost fh ratio st; do
@@ -60,6 +65,7 @@ if [[ -s "$ledger" ]]; then
     if [[ "$cost" != "-" ]]; then cost_parts+=("$cost"); fi
     if [[ "$fh" != "-" ]]; then
       fh_parts+=("$fh")
+      if [[ "$cost" != "-" ]]; then ratio_cost_parts+=("$cost"); fi
     else
       n_no_window=$(( n_no_window + 1 ))
     fi
@@ -133,7 +139,15 @@ else
   total_fh="0"
 fi
 
-total_ratio=$(jq -rn --arg cost "$total_cost" --arg fh "$total_fh" '
+if [[ ${#ratio_cost_parts[@]} -gt 0 ]]; then
+  ratio_cost=$(printf '%s\n' "${ratio_cost_parts[@]}" | \
+    jq -Rrs '[split("\n")[] | select(. != "") | tonumber] | add // 0
+             | . * 1e8 | round / 1e8 | tostring')
+else
+  ratio_cost="0"
+fi
+
+total_ratio=$(jq -rn --arg cost "$ratio_cost" --arg fh "$total_fh" '
   def fmt3:
     . * 1000 | round as $r |
     ($r | tostring) as $s |

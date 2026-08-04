@@ -245,18 +245,44 @@ it read.
 
 It cost five points.
 
-| run | turns | output | cache write | cache read | notional cost | points | $ per point | output per point |
-|---|---|---|---|---|---|---|---|---|
-| `cal-01` | 24 | 35,560 | 50,197 | 1,022,361 | $1.110 | 5 | 0.222 | 7,112 |
-| `s4-01` | 10 | 25,293 | 41,949 | 376,507 | $0.651 | 4 | 0.163 | 6,323 |
-| `s4-02` | 11 | 33,096 | 47,703 | 473,999 | $0.819 | 4 | 0.205 | 8,274 |
-| `cal-02` | 8 | 14,894 | 30,835 | 200,609 | $0.406 | 2 | 0.203 | 7,447 |
-| `cal-03` | 55 | 8,531 | 211,485 | 652,461 | $1.118 | 5 | 0.224 | 1,706 |
+| run | operator | turns | output | cache write | cache read | notional cost | points | $ per point | output per point |
+|---|---|---|---|---|---|---|---|---|---|
+| `cal-01` | idle | 24 | 35,560 | 50,197 | 1,022,361 | $1.110 | 5 | 0.222 | 7,112 |
+| `s4-01` | busy | 10 | 25,293 | 41,949 | 376,507 | $0.651 | 4 | 0.163 | 6,323 |
+| `s4-02` | busy | 11 | 33,096 | 47,703 | 473,999 | $0.819 | 4 | 0.205 | 8,274 |
+| `cal-02` | idle | 8 | 14,894 | 30,835 | 200,609 | $0.406 | 2 | 0.203 | 7,447 |
+| `cal-03` | idle | 55 | 8,531 | 211,485 | 652,461 | $1.118 | 5 | 0.224 | 1,706 |
+| `cal-04` | busy | 16 | 34,610 | 51,923 | 773,093 | $0.947 | 6 | 0.158 | 5,768 |
 
 Output per point spans 1,706 to 8,274 — a factor of 4.9. Notional cost per point
-spans $0.163 to $0.224 — a factor of 1.4, and four of the five sit between
-$0.203 and $0.224. The run built to break the output model lands in the middle
-of the cost column.
+spans $0.158 to $0.224 — a factor of 1.4. The run built to break the output
+model sits at the top of the cost column rather than outside it.
+
+### The remaining spread is mostly the operator
+
+`s4-01` looked like an outlier at $0.163 until `cal-04` landed at $0.158, and
+the two have something in common that has nothing to do with the job: I was
+working in an interactive session on the same subscription while they ran.
+
+The `operator` column records that. The three runs taken while I stayed idle
+sit at $0.203, $0.222 and $0.224. Two of the three taken while I was working sit
+at $0.158 and $0.163. The mechanism is not subtle — my own session spends the
+window too, those points land inside the run's interval, and the job gets
+charged for them. Extra points against a fixed job cost push dollars-per-point
+down, which is exactly the direction the busy runs move.
+
+`s4-02` at $0.205 is the exception, and I was working through that one as well,
+so this is a tendency rather than a law.
+
+Two consequences. The honest estimate comes from the idle runs, which put a
+point at a little over **$0.21** and agree with each other to within 10% across
+a fivefold range of token mix. And a measured delta is not only a lower bound
+because of the aggregation lag — it is also an upper bound on *the job's own*
+share whenever anything else is running. Calibration needs a quiet operator, not
+just a quiet account.
+
+Aggregated across every row that carries a window reading, the ledger reports
+$0.210 a point, which is the same answer arrived at by a different route.
 
 **The window counts what the pricing counts.** `total_cost_usd` is exactly the
 four token counts multiplied by list prices, so it is already a weighted sum
@@ -342,6 +368,31 @@ and the earlier attribution was wrong.
 The corrected `cal-02` point is the useful part: two points for $0.406 of
 notional cost, or $0.203 a point, which is the middle of the column above.
 
+## The seven-day window, and how it gets measured
+
+The seven-day limit is the one flagged `is_active` on this account, and it is
+the one the design knows least about. A governor that passes every five-hour
+check can still exhaust the week, and that failure locks the account out for
+days rather than hours.
+
+Nothing measures it per job. Across six runs it moved by one point in total, so
+a single job carries no signal at all — the quantum is the whole measurement.
+
+`scripts/spike-weekly.sh` takes the other approach. It appends a row pairing the
+current windows with the ledger's cumulative notional spend, and the difference
+between any two rows gives dollars spent against points consumed. Differences
+rather than absolutes, because the alternative needs the window's start instant
+and every run inside it, and a laptop that slept through half the week can
+supply neither. Rows are cheap — one endpoint read — so the series can run for
+weeks beside ordinary work.
+
+What it produces is an upper bound on what a job costs the week. Every other
+session on the subscription moves the window and appears in no ledger, so
+unattributed usage inflates the dollars-per-point estimate. For a governor
+deciding whether to dispatch, erring toward "jobs are expensive" is the safe
+direction to be wrong in — which is the opposite of the five-hour measurement,
+where the same confound pushes the estimate down.
+
 ### Open questions
 
 - Does reading this endpoint itself count against the window? Seventeen polls
@@ -355,6 +406,8 @@ notional cost, or $0.203 a point, which is the middle of the column above.
 - How long is the aggregation interval? The one measurement puts it under fifty
   seconds after a run ended, and a settle probe of a few minutes has always been
   enough, but nothing has measured the period itself.
-- Why does `s4-01` sit at $0.163 a point when the other four cluster near
-  $0.21? A sixth and seventh point would say whether that is the quantum or a
-  term the cost proxy misses.
+- How big is the seven-day window in dollars? The accumulation series above is
+  the instrument; it needs days of rows rather than another experiment.
+- Does an idle operator close the spread completely? Three idle runs agree to
+  within 10%. Three more, taken deliberately rather than by luck, would say
+  whether $0.21 is the number or just the top of a range.
