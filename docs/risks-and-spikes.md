@@ -1,6 +1,6 @@
 # barbarosa — Assumptions, Risks & Spike Plan
 
-**Status:** draft · pre-code · 2026-07-22
+**Status:** spike phase closed 2026-08-04 · see [the closure](#the-phase-is-closed--2026-08-04)
 
 barbarosa runs a pool of workers that all share one Max subscription token.
 The biggest open question is whether that works at all: the token has a
@@ -34,7 +34,7 @@ Measured against real runs; the numbers are in
 | ID | Status |
 |----|--------|
 | A1 | **Refuted at three workers.** Three concurrent sessions cost 0.95x what a fitted solo model predicts. Untested at four, since the four-worker batch was cut short by an exhausted window rather than by a concurrency cap. |
-| A2 | **Held, and priced.** The five-hour window holds about $20 of the notional cost the CLI already reports, measured across five runs spanning a factor of five in token mix. A job of the shape this project runs costs $0.4–$1.1, so a window holds roughly twenty to fifty of them, and `--max-budget-usd` bounds window consumption rather than merely token spend. [usage-oracle.md](usage-oracle.md) carries the table and the caveats. |
+| A2 | **Held, and priced.** The five-hour window holds about $20 of the notional cost the CLI already reports, measured across six runs spanning a factor of five in token mix. A job of the shape this project runs costs $0.4–$1.1, so a window holds roughly twenty to fifty of them, and `--max-budget-usd` bounds window consumption rather than merely token spend. [usage-oracle.md](usage-oracle.md) carries the table and the caveats. |
 | A3 | **Refuted.** The rejection carries no reset field. The time appears only inside the prose of `result`, as a clock time with no date or offset. |
 | A4, A5 | Untested. Both still need the session-portability spike. |
 | A6 | **Held, audited on a live worker.** Mid-job, the token appears in no process's arguments and in no file under `/home`, `/root`, `/tmp`, `/var/tmp` or `/etc`; it appears in two process environments, which is the channel it is delivered through, and the guest writes no credentials file. The job also survives its connection: killing the wrapper with SIGKILL left `spike-run` running in its own session, and `spike-sandbox --attach` rejoined it and collected the result. |
@@ -44,7 +44,12 @@ A1 falling over changes what the MVP should build first. The governor was
 ranked above the pool because the window was assumed to cap parallelism; at the
 widths this project cares about, it does not. What did bite was a single
 session emitting 96,000 output tokens of unbroken deliberation, so a per-job
-output ceiling now outranks both.
+ceiling outranks both.
+
+That ceiling turned out to exist already. `--max-budget-usd` is required on
+every run, and since the window charges close to what the price list charges,
+capping notional spend caps window consumption too. The instrument the register
+asked for was in place before anyone understood what it protected.
 
 ## The spikes
 
@@ -90,6 +95,32 @@ The spike phase is done when I can state, in numbers and observed behavior:
 
 Once those are answered, the job state model and the MCP tool contract can be
 written against measured behavior.
+
+## The phase is closed · 2026-08-04
+
+Four of the five are answered and the fifth is deferred rather than open.
+
+| # | Criterion | Status |
+|---|---|---|
+| 1 | Task cost, and how many fit | **Answered.** A window holds about $20 of notional cost; a job of this project's shape costs $0.4–$1.1. |
+| 2 | The signal the governor resumes on | **Answered.** `resets_at` from the usage endpoint, read before dispatch and accurate to the minute. Not the 429, which carries nothing machine-readable. |
+| 3 | Sessions moving across workers | **Deferred.** Untested. The MVP excludes resume and fork, so nothing depends on it yet. |
+| 4 | Credential safety and surviving disconnect | **Answered.** Audited on a live worker, and a job outlives a `SIGKILL`ed wrapper. |
+| 5 | Analytics from a raw transcript | **Answered.** Deduplicate by `requestId`; `modelUsage` is authoritative. |
+
+Criterion 3 is the one to reopen deliberately. It gates resume and fork, and the
+temptation when those are built will be to assume portability works because
+everything else did. Nothing here supports that assumption either way.
+
+One measurement continues past the phase. The seven-day window is the active
+limit on this account and remains unsized, because no single job moves it enough
+to measure. `scripts/spike-weekly.sh` accumulates the readings that will size it,
+and it needs elapsed days rather than another experiment. It blocks nothing: the
+MVP records usage without gating on it, and the governor is the increment after.
+
+What the phase produced, beyond the answers, is a measurement harness that is
+itself the dogfooding workload — every spike task was a real barbarosa change,
+and the branches merged.
 
 ## A boundary, not a spike: agent blast radius
 
