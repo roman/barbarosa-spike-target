@@ -212,33 +212,43 @@ very different token mix. It was not designed as the two-mix experiment; it was
 a job the S4 audit needed something to watch, and the second calibration point
 fell out of it.
 
-| run | output | cache reads | five-hour delta | output per point |
-|---|---|---|---|---|
-| `cal-01` | 35,560 | 1,022,361 | 5 | 7,112 |
-| `s4-01` | 25,293 | 376,507 | 4 | 6,323 |
+A third run, `s4-02`, followed on the same evening.
 
-Cache reads differ by a factor of 2.7 between the two runs. Output per point
-differs by 12%, which is inside the quantum — a delta of 4 could be anything
-from 3.5 to 4.5, putting `s4-01`'s true rate somewhere between 5,600 and 7,200
-output tokens per point, with `cal-01` sitting inside that band.
+| run | output | cache reads | five-hour delta | output per point | cache reads per point |
+|---|---|---|---|---|---|
+| `cal-01` | 35,560 | 1,022,361 | 5 | 7,112 | 204,472 |
+| `s4-01` | 25,293 | 376,507 | 4 | 6,323 | 94,127 |
+| `s4-02` | 33,096 | 473,999 | 4 | 8,274 | 118,500 |
 
-So the window tracks generation, and cache reads are close to free in it. Cache
-reads per point come out at 204,000 for one run and 94,000 for the other, which
-is not a rate at all. Two points cannot rule out a small cache-read term, but
-they rule out one large enough to matter: if cache reads carried real weight,
-`cal-01`'s extra 646,000 of them would have cost more than one point over
-`s4-01`.
+Output per point spans 6,323 to 8,274, a spread of 31%. Cache reads per point
+span 94,127 to 204,472, a spread of 117%. Neither column is tight, but only one
+of them is plausibly a constant: on deltas of four and five a single quantum is
+worth 20–25% on its own, which covers the output column and comes nowhere near
+covering the other.
+
+So the window tracks generation, and cache reads are close to free in it. Three
+points cannot exclude a small cache-read term, but they exclude one large enough
+to matter for admission control: `cal-01` carried 2.7 times the cache reads of
+`s4-01` for a comparable number of output tokens, and cost one point more, not
+seven.
+
+Treat 7,000 output tokens per point as the working figure and expect ±25% from
+the quantum alone. Two points looked tighter than this — 12% — and the third
+widened it, which is the ordinary behavior of a small sample rather than a
+change in the underlying number.
 
 That also settles the reconciliation above in favour of the boring explanation.
-A window holding roughly 6,500 output tokens per point holds about 650,000 in
+A window holding roughly 7,000 output tokens per point holds about 700,000 in
 total, and the ceiling event recorded 442,077 from barbarosa's own runs. The
 missing third is other sessions on the same account, which is exactly what the
 background-load measurement predicts. The window's arithmetic does not need to
 be strange for those two numbers to sit together.
 
-Held loosely, on two points a few hours apart. A third run at a deliberately
-extreme mix — high output and almost no cache, or the reverse — would be worth
-taking the next time the account is quiet.
+Held loosely, on three points from one evening. All three are the same broad
+shape of work — a specified coding task against this repository — so what they
+pin down is the rate for that shape, not a general law. A run at a deliberately
+extreme mix, high output against almost no cache or the reverse, is still the
+measurement that would test it.
 
 ## What the tail showed
 
