@@ -205,6 +205,41 @@ took five points of the five-hour figure, which is what the quantum predicts: a
 week holds enough five-hour windows that one job sits far below one percent of
 it. Single-job calibration can only be done against the five-hour number.
 
+### A second mix, and what it points at
+
+`s4-01` ran a few hours later on the same quiet account, and happened to carry a
+very different token mix. It was not designed as the two-mix experiment; it was
+a job the S4 audit needed something to watch, and the second calibration point
+fell out of it.
+
+| run | output | cache reads | five-hour delta | output per point |
+|---|---|---|---|---|
+| `cal-01` | 35,560 | 1,022,361 | 5 | 7,112 |
+| `s4-01` | 25,293 | 376,507 | 4 | 6,323 |
+
+Cache reads differ by a factor of 2.7 between the two runs. Output per point
+differs by 12%, which is inside the quantum — a delta of 4 could be anything
+from 3.5 to 4.5, putting `s4-01`'s true rate somewhere between 5,600 and 7,200
+output tokens per point, with `cal-01` sitting inside that band.
+
+So the window tracks generation, and cache reads are close to free in it. Cache
+reads per point come out at 204,000 for one run and 94,000 for the other, which
+is not a rate at all. Two points cannot rule out a small cache-read term, but
+they rule out one large enough to matter: if cache reads carried real weight,
+`cal-01`'s extra 646,000 of them would have cost more than one point over
+`s4-01`.
+
+That also settles the reconciliation above in favour of the boring explanation.
+A window holding roughly 6,500 output tokens per point holds about 650,000 in
+total, and the ceiling event recorded 442,077 from barbarosa's own runs. The
+missing third is other sessions on the same account, which is exactly what the
+background-load measurement predicts. The window's arithmetic does not need to
+be strange for those two numbers to sit together.
+
+Held loosely, on two points a few hours apart. A third run at a deliberately
+extreme mix — high output and almost no cache, or the reverse — would be worth
+taking the next time the account is quiet.
+
 ## What the tail showed
 
 Thirty minutes of polling at ninety-second intervals followed `cal-01`, with
@@ -242,7 +277,6 @@ slowing down. A governor cannot poll its way around it; it has to cache.
 - What is the bucket's capacity and refill rate? Two probes bracket the capacity
   near sixteen to eighteen requests, and nothing measures the refill except one
   observation of a single request recovering at roughly four-minute intervals.
-- Does the window weight generation above cache reads? The `cal-01` delta and
-  the observed ceiling do not fit one weighting, and two jobs with opposite
-  mixes would say whether that is the window's arithmetic or unrecorded
-  neighbours.
+- How far does the generation-only model hold? Two mixes support it and a third
+  at a deliberately extreme ratio would test it, since both runs so far sit in
+  the same broad shape of work.
