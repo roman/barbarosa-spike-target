@@ -21,6 +21,13 @@
 # caps parallelism ahead of the worker count, which is A1.
 INSTANCE_PREFIX="${SANDBOX_INSTANCE_PREFIX:-barbarosa-worker}"
 GUEST_OUT_DIR="/tmp/spike-out"
+# Outside GUEST_OUT_DIR, which the launcher clears before every run.
+GUEST_RUNNER="/tmp/spike-runner.sh"
+# A ceiling on waiting, not on the job: the job is detached and keeps running.
+# The longest run recorded so far is 668 seconds, so this is an order of
+# magnitude of headroom before the wrapper stops watching and says where to
+# look.
+SANDBOX_RUN_TIMEOUT="${SANDBOX_RUN_TIMEOUT:-7200}"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/barbarosa"
 
 sandbox_usage() {
@@ -51,6 +58,11 @@ Optional:
   --warm             Build the image, boot the worker and seed the repository,
                      then stop without running the task. Used to take VM setup
                      out of the way before timing concurrent runs.
+  --attach           Rejoin a run already in flight on the worker instead of
+                     starting one: wait for it to finish, then collect the
+                     capture and the branch. The job is detached from the
+                     connection that started it, so losing that connection
+                     costs the wrapper rather than the run.
 
 Requires CLAUDE_CODE_OAUTH_TOKEN in the environment. It is piped to the guest
 over stdin per run, so it stays out of argv and off the worker's disk.
@@ -74,7 +86,7 @@ sandbox_ssh() {
 sandbox_main() {
   : "${SANDBOX_LIMA_YAML:?internal: SANDBOX_LIMA_YAML not set by wrapper}"
 
-  local label="" task_file="" model="" permission_mode="" reset="" warm=""
+  local label="" task_file="" model="" permission_mode="" reset="" warm="" attach=""
   local max_budget_usd=""
   local out_dir="$PWD/spikes/s1"
 
@@ -88,6 +100,7 @@ sandbox_main() {
       --out-dir) out_dir="${2:-}"; shift 2 ;;
       --reset) reset="yes"; shift ;;
       --warm) warm="yes"; shift ;;
+      --attach) attach="yes"; shift ;;
       -h | --help) sandbox_usage; exit 0 ;;
       *) sandbox_usage >&2; sandbox_die "unknown argument: $1" ;;
     esac
@@ -122,6 +135,19 @@ sandbox_main() {
   # shellcheck disable=SC2016
   GUEST_HOME="$(sandbox_ssh 'echo $HOME')"
   GUEST_PROJECT_DIR="$GUEST_HOME/$PROJECT_NAME"
+
+  # Rejoining a run whose launching wrapper is gone. Without this the detached
+  # job survives a lost connection but its capture cannot be collected, which
+  # makes the property true and useless. Seeding is skipped deliberately: the
+  # guest is mid-run against the tree it was given, and re-seeding would move
+  # the repository under a live session.
+  if [[ -n $attach ]]; then
+    local attach_rc=0
+    sandbox_wait_for_spike "$label" || attach_rc=$?
+    sandbox_pull_capture "$out_dir" || sandbox_die "capture was lost; recover it from $GUEST_OUT_DIR with: limactl shell $INSTANCE"
+    sandbox_pull_branch
+    return "$attach_rc"
+  fi
 
   sandbox_seed_project
 
@@ -285,29 +311,99 @@ sandbox_seed_project() {
   "
 }
 
+# The job runs detached from the connection that starts it, and the wrapper
+# then waits for it over connections it can lose and remake. A job that dies
+# with its SSH session cannot be left running overnight, cannot survive a
+# laptop lid, and makes every future resume feature a rewrite rather than an
+# addition. Waiting is still the default, so the wrapper's contract is
+# unchanged: it returns when the job is done, carrying the job's status.
+#
+# The exit code crosses back through a file rather than through ssh, because
+# the connection that would have carried it is the thing being made
+# disposable.
 sandbox_run_spike() {
   local label="$1" task_file_rel="$2" model="$3" permission_mode="$4" max_budget_usd="$5"
-  echo ">>> Running $label in VM (model: $model, mode: $permission_mode)"
+
+  sandbox_launch_spike "$label" "$task_file_rel" "$model" "$permission_mode" "$max_budget_usd"
+  sandbox_wait_for_spike "$label"
+}
+
+# Written as a file rather than passed as a command string: the runner has to
+# survive the launching shell, and quoting a multi-line script through ssh,
+# setsid and bash -c in one expression is a defect waiting to happen. It sits
+# outside GUEST_OUT_DIR because the launcher clears that directory.
+sandbox_launch_spike() {
+  local label="$1" task_file_rel="$2" model="$3" permission_mode="$4" max_budget_usd="$5"
+  echo ">>> Launching $label in VM (model: $model, mode: $permission_mode)"
+
+  sandbox_ssh "cat > '$GUEST_RUNNER'" <<EOF
+#!/usr/bin/env bash
+# Not errexit: the exit code of the run is the payload, so a failing run has to
+# reach the marker write rather than abort before it.
+set -uo pipefail
+cd '$GUEST_PROJECT_DIR'
+rc=0
+nix run .#spike-run -- \
+  --label '$label' \
+  --task-file '$task_file_rel' \
+  --repo '$GUEST_PROJECT_DIR' \
+  --model '$model' \
+  --permission-mode '$permission_mode' \
+  --max-budget-usd '$max_budget_usd' \
+  --out-dir '$GUEST_OUT_DIR' >>'$GUEST_OUT_DIR/run.log' 2>&1 || rc=\$?
+# Written last and atomically. A reader that finds this file must be able to
+# conclude the run is over, so a half-written code cannot be observable.
+printf '%s\n' "\$rc" >'$GUEST_OUT_DIR/.exit_code.tmp'
+mv '$GUEST_OUT_DIR/.exit_code.tmp' '$GUEST_OUT_DIR/.exit_code'
+EOF
 
   # The token crosses on stdin and is read into a shell variable in the guest.
   # It never appears in argv, so it stays out of `ps` on the worker, and
-  # nothing writes it to disk. That property is what A6 asserts and S4 checks.
+  # nothing writes it to disk. That property is what A6 asserts, and
+  # spike-audit checks it against a live worker. The detached child inherits
+  # the exported variable, so the property survives the change.
   printf '%s\n' "$CLAUDE_CODE_OAUTH_TOKEN" |
     sandbox_ssh "
       set -euo pipefail
       IFS= read -r CLAUDE_CODE_OAUTH_TOKEN
       export CLAUDE_CODE_OAUTH_TOKEN
-      cd '$GUEST_PROJECT_DIR'
       rm -rf '$GUEST_OUT_DIR'
-      nix run .#spike-run -- \
-        --label '$label' \
-        --task-file '$task_file_rel' \
-        --repo '$GUEST_PROJECT_DIR' \
-        --model '$model' \
-        --permission-mode '$permission_mode' \
-        --max-budget-usd '$max_budget_usd' \
-        --out-dir '$GUEST_OUT_DIR'
+      mkdir -p '$GUEST_OUT_DIR'
+      # setsid detaches into a new session, so the runner has no controlling
+      # terminal to be hung up on when sshd reaps this one. Redirecting all
+      # three streams is what lets the ssh command return instead of waiting on
+      # a pipe the child still holds open.
+      setsid bash '$GUEST_RUNNER' </dev/null >/dev/null 2>&1 &
+      # Long enough for setsid to fork; the wait loop tolerates it not having
+      # started, so this only keeps the common case quiet.
+      sleep 1
     "
+}
+
+# Polls for the marker over a fresh connection each time. Every failure here is
+# treated as "not finished yet" rather than as an error, because a refused or
+# dropped connection is the case this design exists to survive.
+sandbox_wait_for_spike() {
+  local label="$1"
+  local interval="${SANDBOX_POLL_INTERVAL:-10}"
+  local waited=0 code=""
+
+  echo ">>> Waiting for $label (detached; polling every ${interval}s)"
+
+  while true; do
+    code="$(sandbox_ssh "cat '$GUEST_OUT_DIR/.exit_code' 2>/dev/null" 2>/dev/null || true)"
+    if [[ $code =~ ^[0-9]+$ ]]; then
+      echo ">>> $label finished after ${waited}s with exit code $code"
+      return "$code"
+    fi
+
+    if [[ $waited -ge $SANDBOX_RUN_TIMEOUT ]]; then
+      sandbox_die "job did not finish within ${SANDBOX_RUN_TIMEOUT}s; it may still be running. Inspect with: limactl shell $INSTANCE, and recover from $GUEST_OUT_DIR"
+    fi
+
+    sleep "$interval"
+    waited=$((waited + interval))
+  done
 }
 
 sandbox_pull_capture() {
