@@ -117,9 +117,64 @@ seconds, which suggests the number may lag the work it reports. If aggregation
 trails the run, every delta reads low, plausibly and wrongly. Poll, wait, poll
 again with nothing running, and see whether the reading moves.
 
+## What polling it repeatedly showed
+
+`scripts/spike-settle.sh` polls on a fixed interval and appends one snapshot
+per poll. Two probes on 2026-08-04 turned two of the conditions above from
+cautions into measurements, and found a third thing nobody had asked about.
+
+**The endpoint rate-limits the reading.** Polled every ten seconds, three
+requests succeeded and the next fifty returned HTTP 429 with
+`{"type": "rate_limit_error"}`, recovering for a single request at roughly
+four-minute intervals. Polled every thirty seconds, eleven consecutive requests
+succeeded. This is a limiter separate from the token window — the account was
+at 32% and working normally throughout.
+
+That reframes ccstatusline's 180-second cache. It is not an efficiency choice;
+it is the accommodation this endpoint requires. A governor that polls before
+every dispatch has to cache, and a governor that retries a failed poll
+immediately turns a refusal into a longer one.
+
+`spike-settle` gives up after five consecutive failures for that reason, which
+is a rule the ten-second probe predates: `cal-03-cadence.jsonl` holds 55 rows
+because nothing stopped it, and the same arguments now stop it at eight. The
+recorded series is the evidence for the rule rather than a run of it.
+
+The 429 also has a trap in it. This is the same status code a spent token
+window returns, on the same host, and it means something entirely different
+here. Anything reading `api_error_status` has to know which call produced it.
+
+**The token behind the reading can go stale.** A probe on 2026-07-26 returned
+HTTP 401 on every poll for five minutes. The same script against the same
+credentials file succeeded on 2026-08-04, so the credential rotated in between
+rather than the interface moving. A governor holding a token read once at
+startup will eventually be holding an expired one, and the symptom is
+indistinguishable from the endpoint being gone.
+
+**Other sessions move the window by more than a job does.** Over ten minutes
+with no barbarosa work running — but three unrelated Claude Code sessions open
+on the laptop — the five-hour figure went 26% → 30% → 32%. For comparison, the
+largest single run in the ledger emitted 30,000 output tokens, which is worth
+perhaps seven points. Background load is not a small correction to a
+calibration delta; it is the same size as the signal.
+
+**The figure moves in steps, not continuously.** It held at 30.0 for six polls
+across two and a half minutes, then jumped two points at once, then held again.
+Whether that is periodic aggregation or simply bursty neighbours cannot be
+separated while the neighbours are running, and the dense probe that would have
+told them apart is the one the endpoint refused. It matters either way: a delta
+taken from two polls minutes apart can straddle a step that belongs to work
+outside the run.
+
 ### Open questions
 
 - Does reading this endpoint itself count against the window? If it does, the
   before-poll is the first thing in the window it is trying to measure.
 - What does it report for a window that has expired but not been used since:
   stale utilization against a past `resets_at`, or zero?
+- Is the step pattern periodic aggregation or bursty load? Answering it needs a
+  quiet account and a poll interval the endpoint tolerates, which puts the
+  floor near thirty seconds and the resolution near a step.
+- What is the actual shape of the poll limit? Three fast requests then a
+  four-minute lockout looks like a small token bucket, but two probes at two
+  intervals do not pin it down.
