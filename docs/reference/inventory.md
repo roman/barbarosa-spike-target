@@ -1,0 +1,47 @@
+# Repository inventory
+
+`scripts/spike-audit.sh` — checks a live worker for the injected credential's presence
+`scripts/spike-window-cache.sh` — caches spike-window snapshots; stays under the endpoint rate limit
+`scripts/spike-run.test.sh` — test suite for spike-run.sh
+`scripts/spike-report.sh` — prints a plain-text summary table of a spike ledger
+`scripts/spike-settle.test.sh` — test suite for spike-settle.sh
+`scripts/spike-window-cache.test.sh` — test suite for spike-window-cache.sh
+`scripts/spike-run.sh` — runs one headless claude -p task; appends a ledger row
+`scripts/spike-usage.sh` — parses a Claude Code transcript into token usage numbers
+`scripts/spike-window.test.sh` — test suite for spike-window.sh
+`scripts/spike-batch.sh` — runs one task under N labels at once; reports overlap
+`scripts/spike-audit.test.sh` — test suite for spike-audit.sh
+`scripts/spike-window.sh` — reads how much of the subscription's rate windows is spent
+`scripts/spike-settle.sh` — polls the usage endpoint on an interval; records the series
+`nix/lib/lima.nix` — pins Lima with guest agents for sandbox and devenv
+`nix/devenvs/default.nix` — developer shell with Lima, jq, nil, qemu, and git hooks
+`nix/modules/nixos/worker.nix` — NixOS guest module: claude-code, git, jq, ripgrep, flakes
+`nix/packages/spike-run/default.nix` — Nix package for spike-run.sh with runtime dependencies
+`nix/packages/spike-sandbox/default.nix` — Nix package: runs one spike task in a disposable Lima VM
+`nix/packages/spike-report/default.nix` — Nix package for spike-report.sh
+`nix/packages/spike-batch/default.nix` — Nix package for spike-batch.sh
+`nix/packages/spike-settle/default.nix` — Nix package for spike-settle.sh
+`nix/packages/spike-usage/default.nix` — Nix package for spike-usage.sh
+`nix/packages/spike-window/default.nix` — Nix package for spike-window.sh
+`nix/packages/spike-window-cache/default.nix` — Nix package for spike-window-cache.sh
+`nix/packages/worker-vm-image.nix` — builds the qcow2 NixOS image for worker VMs
+`docs/handoffs/2026-07-25-1756-barbarosa-design-docs-and-spike-plan.md` — handoff: vision and risk docs written, S1 unblocked
+`docs/spikes/s1-burn-and-ceiling.md` — spike S1 protocol, results, and burn-and-ceiling analysis
+`docs/risks-and-spikes.md` — risk register and spike plan: seven assumptions, five spikes
+`docs/handoffs/2026-08-03-2335-calibration-measured-and-s4-closed.md` — handoff: 7k output tokens per window point, S4 closed
+`docs/handoffs/2026-07-26-0159-spikes-measured-a1-a3-refuted-governor-unblocked.md` — handoff: A1 and A3 refuted, usage endpoint found
+`docs/handoffs/2026-08-03-2043-usage-endpoint-rate-limits-its-own-reading.md` — handoff: endpoint rate-limits its own reading; calibration parked
+`docs/spikes/tasks/cal-01.md` — task file: implement spike-window-cache.sh (cal-01)
+`docs/spikes/tasks/cal-03.md` — task file: produce docs/reference/inventory.md (cal-03)
+`docs/spikes/tasks/s1-03.md` — task file: implement spike-run.test.sh (s1-03)
+`docs/spikes/tasks/s4-02.md` — task file: implement spike-audit.test.sh (s4-02)
+`docs/spikes/tasks/cal-02.md` — task file: implement spike-window-cache.test.sh (cal-02)
+`docs/spikes/tasks/s1-02.md` — task file: implement spike-report.sh (s1-02)
+`docs/spikes/tasks/s1-01.md` — task file: implement spike-usage.sh (s1-01)
+`docs/spikes/tasks/s4-01.md` — task file: write docs/reference/spike-run.md (s4-01)
+`docs/spikes/tasks/s1-04.md` — task file: fix double-counting bug in spike-usage.sh (s1-04)
+`docs/usage-oracle.md` — documents the oauth/usage endpoint and window calibration results
+`docs/worker-vm.md` — documents the Lima NixOS worker VM setup and operation
+`docs/vision.md` — vision and MVP definition for the barbarosa project
+`flake.nix` — Nix flake: inputs, packages, devenv, and nixDir wiring
+`.gitignore` — excludes Nix build outputs, devenv dirs, and raw spike captures
