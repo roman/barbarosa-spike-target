@@ -135,10 +135,12 @@ existed to lose.
   one observation of a single request recovering every four minutes or so.
 - **`seven_day` deltas are unusable per job.** Two of the three runs moved it by
   zero. Single-job calibration only works against the five-hour figure.
-- **The sleep inhibitor is still held.** A `systemd-inhibit ... sleep 18000`
-  (pid 558880) blocks sleep, idle and lid-switch until roughly 03:05 PDT. It
-  expires on its own; `kill 558880` ends it sooner. **The laptop was on battery
-  when I took it.**
+- **The sleep inhibitor was released at the end of the session**, so normal
+  policy applies again: GNOME suspends after an hour idle, and closing the lid
+  suspends on battery. Taking one for a future unattended run is
+  `systemd-inhibit --mode=block --what=idle:sleep:handle-lid-switch --why=... sleep N`.
+  Kill the `systemd-inhibit` process itself to release it early — killing the
+  shell that launched it leaves the lock held, which is what happened here.
 
 ## Skills and meta
 
