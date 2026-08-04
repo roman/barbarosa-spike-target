@@ -59,10 +59,13 @@ is a separate window on a separate clock, and a governor watching only the
 five-hour figure would sail into it.
 
 `limit_dollars`, `used_dollars` and `remaining_dollars` all come back null on
-this subscription. The window is not denominated in dollars here, so
-`total_cost_usd` and `--max-budget-usd` bound token spend and say nothing
-direct about window consumption. Utilization is the only currency the window
-reports.
+this subscription, and utilization is the only currency the window reports.
+
+That is not the same as dollars being irrelevant, which is what this document
+concluded for a while. `total_cost_usd` turns out to be the best available proxy
+for what a run takes from the window — see [what the window actually
+counts](#what-the-window-actually-counts). The figures are null here; the
+arithmetic behind them still predicts.
 
 ## Where it comes from, and what that costs
 
@@ -226,29 +229,52 @@ of them is plausibly a constant: on deltas of four and five a single quantum is
 worth 20–25% on its own, which covers the output column and comes nowhere near
 covering the other.
 
-So the window tracks generation, and cache reads are close to free in it. Three
-points cannot exclude a small cache-read term, but they exclude one large enough
-to matter for admission control: `cal-01` carried 2.7 times the cache reads of
-`s4-01` for a comparable number of output tokens, and cost one point more, not
-seven.
+On these three, the window looked like it tracked generation and treated cache
+reads as close to free. Three points, all the same shape of work, and the
+working figure was 7,000 output tokens per point.
 
-Treat 7,000 output tokens per point as the working figure and expect ±25% from
-the quantum alone. Two points looked tighter than this — 12% — and the third
-widened it, which is the ordinary behavior of a small sample rather than a
-change in the underlying number.
+That model lasted until it was tested on purpose.
 
-That also settles the reconciliation above in favour of the boring explanation.
-A window holding roughly 7,000 output tokens per point holds about 700,000 in
-total, and the ceiling event recorded 442,077 from barbarosa's own runs. The
-missing third is other sessions on the same account, which is exactly what the
-background-load measurement predicts. The window's arithmetic does not need to
-be strange for those two numbers to sit together.
+## What the window actually counts
 
-Held loosely, on three points from one evening. All three are the same broad
-shape of work — a specified coding task against this repository — so what they
-pin down is the rate for that shape, not a general law. A run at a deliberately
-extreme mix, high output against almost no cache or the reverse, is still the
-measurement that would test it.
+`cal-02` and `cal-03` were built to pull the token mix apart. `cal-02` read two
+files and wrote a long reference page; `cal-03` read the entire repository and
+wrote a one-line-per-file index. The generation-only model predicted `cal-03`
+would be nearly free — 8,531 output tokens is a point and a fifth — however much
+it read.
+
+It cost five points.
+
+| run | turns | output | cache write | cache read | notional cost | points | $ per point | output per point |
+|---|---|---|---|---|---|---|---|---|
+| `cal-01` | 24 | 35,560 | 50,197 | 1,022,361 | $1.110 | 5 | 0.222 | 7,112 |
+| `s4-01` | 10 | 25,293 | 41,949 | 376,507 | $0.651 | 4 | 0.163 | 6,323 |
+| `s4-02` | 11 | 33,096 | 47,703 | 473,999 | $0.819 | 4 | 0.205 | 8,274 |
+| `cal-02` | 8 | 14,894 | 30,835 | 200,609 | $0.406 | 2 | 0.203 | 7,447 |
+| `cal-03` | 55 | 8,531 | 211,485 | 652,461 | $1.118 | 5 | 0.224 | 1,706 |
+
+Output per point spans 1,706 to 8,274 — a factor of 4.9. Notional cost per point
+spans $0.163 to $0.224 — a factor of 1.4, and four of the five sit between
+$0.203 and $0.224. The run built to break the output model lands in the middle
+of the cost column.
+
+**The window counts what the pricing counts.** `total_cost_usd` is exactly the
+four token counts multiplied by list prices, so it is already a weighted sum
+that charges generation most and cache reads least — and that weighting is
+evidently close to the window's own. `cal-03` was expensive because 55 turns of
+reading wrote 211,485 tokens into the cache at four times the price of reading
+them back, which the output-token model could not see at all.
+
+The working figure is **$0.20 of notional cost per point**, so a five-hour window
+holds about **$20** of notional spend, and `--max-budget-usd` bounds window
+consumption after all. That is the opposite of what this document said when the
+dollar fields came back null, and it is a far more useful result: the ceiling a
+run is already given is denominated in the thing the window charges.
+
+Held loosely, and the caveats are real. Five points; every recorded delta is a
+lower bound because of the aggregation lag below; the quantum is worth 20–50% on
+deltas this size; `s4-01` sits low at $0.163 and nothing yet explains why. All
+five ran sonnet on one plan.
 
 ## What the tail showed
 
@@ -313,10 +339,8 @@ neighbours; I attributed the steps to neighbours on the strength of `cal-01`'s
 tail. This run had no neighbours and stepped anyway, so aggregation is periodic
 and the earlier attribution was wrong.
 
-The corrected `cal-02` point is the useful part. Two points for 14,894 output
-tokens is 7,447 output tokens per point, against a working figure of 7,000 — and
-it is the first point taken at a deliberately lopsided mix. Its 200,609 cache
-reads are a fifth of `cal-01`'s, and the rate did not move.
+The corrected `cal-02` point is the useful part: two points for $0.406 of
+notional cost, or $0.203 a point, which is the middle of the column above.
 
 ### Open questions
 
@@ -324,8 +348,13 @@ reads are a fifth of `cal-01`'s, and the rate did not move.
   across ten minutes left the figure at 45.0 throughout, so if it costs
   anything, it costs less than the quantum can see.
 - What is the bucket's capacity and refill rate? Two probes bracket the capacity
-  near sixteen to eighteen requests, and nothing measures the refill except one
-  observation of a single request recovering at roughly four-minute intervals.
-- How far does the generation-only model hold? Two mixes support it and a third
-  at a deliberately extreme ratio would test it, since both runs so far sit in
-  the same broad shape of work.
+  near sixteen to eighteen requests. The refill is slower than the four-minute
+  recovery seen once: after twenty-odd polls in ten minutes, fifteen idle
+  minutes were needed before a request succeeded, which suggests continued
+  polling during a lockout extends it.
+- How long is the aggregation interval? The one measurement puts it under fifty
+  seconds after a run ended, and a settle probe of a few minutes has always been
+  enough, but nothing has measured the period itself.
+- Why does `s4-01` sit at $0.163 a point when the other four cluster near
+  $0.21? A sixth and seventh point would say whether that is the quantum or a
+  term the cost proxy misses.
