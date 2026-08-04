@@ -123,10 +123,26 @@ skeleton that walks is worth more than a governor with nothing to govern.
 **Being measured now.** How large the weekly allowance is, in the terms above.
 This is the one open item that could change what the system promises.
 
-**Worth one more pass.** Our best readings come from measurements taken while the
-owner was idle, and they agree closely. We have three such readings, collected by
-luck rather than design. Three more, taken deliberately, would tell us whether
-that agreement is the real number or the top of a range.
+**Already good enough to act on.** Our tightest readings are the three taken
+while the owner happened to be idle, and they agree with each other to within
+about a tenth across a wide range of job shapes. Those readings are as good as
+the conditions they were taken in, and intending them would not have made them
+better.
+
+The weakness is not in the readings but in the record. We worked out afterwards
+which runs were quiet, from recollection of what we were doing at the time, and
+nothing in the data says so. That is worth fixing cheaply — have each run note
+whether anything else was active — so the condition becomes evidence rather than
+memory.
+
+Beyond that we should stop, and it is worth saying why, because "take more
+readings" has no natural end. The number exists to serve one decision: hold a job
+back, or start it. That decision needs a safety margin far wider than our current
+disagreement, since a system that dispatches when the allowance is nearly gone is
+badly designed however good its cost estimate. Once the measurement error sits
+comfortably inside the margin we would keep anyway, further readings stop
+changing any decision. We are past that point. More would be for interest, not
+for the system.
 
 **Deferred on purpose.** Moving a session between machines is untested, and is
 required only for pause-and-resume features that nothing currently depends on.
