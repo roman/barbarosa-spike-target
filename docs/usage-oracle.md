@@ -255,11 +255,15 @@ measurement that would test it.
 Thirty minutes of polling at ninety-second intervals followed `cal-01`, with
 nothing else running.
 
-**The figure does not lag.** The first poll after the job exited already read
-51.0, and it held at exactly 51.0 for eighteen consecutive polls across
-twenty-seven minutes. Whatever ccstatusline's 180-second cache is for, it is not
-covering for a slow aggregator. A before/after delta can be trusted to have
-caught the whole job.
+**The figure is stable once it has moved.** The first poll after the job exited
+already read 51.0, and it held at exactly 51.0 for eighteen consecutive polls
+across twenty-seven minutes.
+
+I first wrote that up as "the figure does not lag", and a later run showed that
+was the wrong conclusion from this evidence. `cal-01`'s cost happened to be
+aggregated before its after-poll; stability afterwards says nothing about how
+long it took to appear. See [the lag that hid a
+job](#the-lag-that-hid-a-whole-job) below.
 
 **The scheduled reset lands where it says it will.** `resets_at` had been
 reporting `05:40:00` all evening; the poll at `05:39:10` was refused, and the
@@ -278,6 +282,41 @@ succeeded at thirty-second spacing and eighteen at ninety-second spacing before
 the same HTTP 429. Tripling the interval bought two more readings, so this is a
 small bucket with a slow refill rather than a rate the caller can stay under by
 slowing down. A governor cannot poll its way around it; it has to cache.
+
+## The lag that hid a whole job
+
+`cal-02` recorded a `window_delta` of zero. It read 3.0 before the run and 3.0
+after it, and the run was a real one: 332 seconds, eight turns, 14,894 output
+tokens.
+
+The figure was 5.0 forty-eight seconds later, and held there for fifteen polls
+across seven minutes with nothing else on the account. So the run cost two
+points, the after-poll was taken before those two points existed, and the ledger
+recorded a run that appeared to be free.
+
+| | |
+|---|---|
+| before-poll | 15:24:30 → 3.0 |
+| run ends, after-poll | 15:30:03 → 3.0 |
+| first settle poll | 15:30:51 → 5.0 |
+| next fifteen polls, seven minutes | 5.0 |
+
+**A before/after delta is a lower bound, not a measurement.** Whether it catches
+a job's cost depends on where the aggregation falls relative to the poll, which
+is not something the caller controls. Every delta in the ledger has to be read
+that way, including the three the sections above are built on. The method that
+works is: poll, run, then poll until the figure stops moving.
+
+That also revives a question I had marked as settled. The previous session saw
+the figure move in steps and could not tell periodic aggregation from bursty
+neighbours; I attributed the steps to neighbours on the strength of `cal-01`'s
+tail. This run had no neighbours and stepped anyway, so aggregation is periodic
+and the earlier attribution was wrong.
+
+The corrected `cal-02` point is the useful part. Two points for 14,894 output
+tokens is 7,447 output tokens per point, against a working figure of 7,000 — and
+it is the first point taken at a deliberately lopsided mix. Its 200,609 cache
+reads are a fifth of `cal-01`'s, and the rate did not move.
 
 ### Open questions
 
