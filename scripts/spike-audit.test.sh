@@ -8,6 +8,13 @@ SPIKE_AUDIT="$SCRIPT_DIR/spike-audit.sh"
 # already on the machine.
 CANARY="SPIKE-AUDIT-CANARY-$$"
 
+# Every case scopes the audit's disk search to this directory. The default
+# roots include /home, which on a developer laptop takes about seventy seconds
+# per invocation and turned this suite into a ten-minute run. The process and
+# environment scans are unaffected by the narrowing, and the disk case plants
+# its canary in here.
+AUDIT_ROOT="$(mktemp -d)"
+
 pass_count=0
 fail_count=0
 declare -a failures=()
@@ -29,6 +36,7 @@ _atexit() {
       rm -f "$f"
     done
   fi
+  [[ -z ${AUDIT_ROOT:-} ]] || rm -rf "$AUDIT_ROOT"
 }
 trap _atexit EXIT
 
@@ -72,7 +80,7 @@ test_argv_canary_is_counted_and_command_is_named() {
   _bg_pids+=("$argv_pid")
 
   local out rc=0
-  out=$(printf '%s\n' "$CANARY" | bash "$SPIKE_AUDIT") || rc=$?
+  out=$(printf '%s\n' "$CANARY" | bash "$SPIKE_AUDIT" "$AUDIT_ROOT") || rc=$?
 
   kill "$argv_pid" 2>/dev/null || true
   wait "$argv_pid" 2>/dev/null || true
@@ -93,7 +101,7 @@ test_environ_canary_is_counted() {
   _bg_pids+=("$env_pid")
 
   local out rc=0
-  out=$(printf '%s\n' "$CANARY" | bash "$SPIKE_AUDIT") || rc=$?
+  out=$(printf '%s\n' "$CANARY" | bash "$SPIKE_AUDIT" "$AUDIT_ROOT") || rc=$?
 
   kill "$env_pid" 2>/dev/null || true
   wait "$env_pid" 2>/dev/null || true
@@ -104,12 +112,12 @@ test_environ_canary_is_counted() {
 }
 
 test_disk_canary_is_counted_with_path() {
-  local disk_file="/tmp/spike-audit-test-$$"
+  local disk_file="$AUDIT_ROOT/spike-audit-test-$$"
   printf '%s\n' "$CANARY" >"$disk_file"
   _tmp_files+=("$disk_file")
 
   local out rc=0
-  out=$(printf '%s\n' "$CANARY" | bash "$SPIKE_AUDIT") || rc=$?
+  out=$(printf '%s\n' "$CANARY" | bash "$SPIKE_AUDIT" "$AUDIT_ROOT") || rc=$?
 
   rm -f "$disk_file"
 
@@ -125,7 +133,7 @@ test_absent_canary_reports_all_zeros() {
   # the exit must be clean.
   local absent="SPIKE-AUDIT-ABSENT-$$"
   local out rc=0
-  out=$(printf '%s\n' "$absent" | bash "$SPIKE_AUDIT") || rc=$?
+  out=$(printf '%s\n' "$absent" | bash "$SPIKE_AUDIT" "$AUDIT_ROOT") || rc=$?
 
   assert_eq "absent canary: exits zero" "0" "$rc"
   assert_eq "absent canary: argv_hits is zero" "0" \
@@ -138,7 +146,7 @@ test_absent_canary_reports_all_zeros() {
 
 test_empty_stdin_exits_nonzero_with_message() {
   local rc=0 err
-  err=$(printf '' | bash "$SPIKE_AUDIT" 2>&1 >/dev/null) || rc=$?
+  err=$(printf '' | bash "$SPIKE_AUDIT" "$AUDIT_ROOT" 2>&1 >/dev/null) || rc=$?
 
   assert_nonzero_exit "empty stdin: exits non-zero" "$rc"
   assert_contains "empty stdin: message on stderr" "no token" "$err"
@@ -150,7 +158,7 @@ test_no_stderr_on_normal_run() {
   # failure reach stderr on every invocation.
   local absent="SPIKE-AUDIT-ABSENT-$$"
   local rc=0 err
-  err=$(printf '%s\n' "$absent" | bash "$SPIKE_AUDIT" 2>&1 >/dev/null) || rc=$?
+  err=$(printf '%s\n' "$absent" | bash "$SPIKE_AUDIT" "$AUDIT_ROOT" 2>&1 >/dev/null) || rc=$?
 
   assert_eq "no stderr: nothing on stderr during a normal run" "" "$err"
 }

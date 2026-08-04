@@ -37,7 +37,7 @@ Measured against real runs; the numbers are in
 | A2 | **Held, and now measured in the window's own units.** One job of the shape this project runs takes 5% of a five-hour window, so a window holds about twenty of them. One window on the 5x tier absorbed 442,077 output tokens and 5.2M cache reads across about three hours before rejecting further work; the two figures do not reconcile, and [usage-oracle.md](usage-oracle.md) records why. |
 | A3 | **Refuted.** The rejection carries no reset field. The time appears only inside the prose of `result`, as a clock time with no date or offset. |
 | A4, A5 | Untested. Both still need the session-portability spike. |
-| A6 | Held so far. The token crosses on stdin and appears in no argv or file, though nothing has yet audited the worker during a run. |
+| A6 | **Held, audited on a live worker.** Mid-job, the token appears in no process's arguments and in no file under `/home`, `/root`, `/tmp`, `/var/tmp` or `/etc`; it appears in two process environments, which is the channel it is delivered through, and the guest writes no credentials file. The job also survives its connection: killing the wrapper with SIGKILL left `spike-run` running in its own session, and `spike-sandbox --attach` rejoined it and collected the result. |
 | A7 | **Answered.** Transcripts carry usage reliably once responses are deduplicated by `requestId`, since one response spans several lines that each repeat the same `usage`. They omit whatever runs outside the main loop, so `modelUsage` remains authoritative. |
 
 A1 falling over changes what the MVP should build first. The governor was

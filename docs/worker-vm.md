@@ -49,6 +49,28 @@ Because the guest only ever sees pushed commits, the wrapper refuses to run
 with a dirty host worktree or an uncommitted task file. Otherwise a run would
 silently use stale task text.
 
+## The run outlives the connection
+
+The job used to be one synchronous `ssh` command, which tied it to the
+connection that started it. A closed laptop lid ended the run.
+
+It is now written to the guest as a runner script and launched under `setsid`
+with its three streams redirected, so sshd has nothing to hang up on when it
+reaps the launching session. The exit code comes back through a file rather than
+through the connection, since the connection is the thing being made disposable.
+The wrapper still waits by default — polling for that file over a fresh
+connection each time — so callers see the same behavior they always did.
+
+Tested by killing the wrapper with `SIGKILL` mid-run. The guest's `spike-run`
+and claude processes kept going in their own session, and `spike-sandbox
+--attach` rejoined the orphaned run, waited for it, and collected both the
+capture and the branch. Without `--attach` the surviving job would have been
+unreachable, which is a property that is true and useless.
+
+Waiting has a ceiling, `SANDBOX_RUN_TIMEOUT`, defaulting to two hours against a
+longest-observed run of 668 seconds. It bounds the watching rather than the job:
+on expiry the wrapper says where to look and leaves the run going.
+
 ## The token
 
 `CLAUDE_CODE_OAUTH_TOKEN` is the only secret that enters the VM. The wrapper
@@ -62,6 +84,20 @@ printf '%s\n' "$CLAUDE_CODE_OAUTH_TOKEN" |
 It never reaches argv, so it stays out of `ps` on the worker, and neither the
 wrapper nor the guest writes it to disk. That is the property A6 asserts, so S4
 tests this wrapper directly.
+
+`scripts/spike-audit.sh` now checks it from inside a worker rather than from the
+shape of the code. Run against a guest mid-job, the token appeared in no
+process's arguments and in no file under `/home`, `/root`, `/tmp`, `/var/tmp` or
+`/etc`. It appeared in two process environments — `spike-run` and the claude
+wrapper — which is the channel it is delivered through and the one exposure the
+section below already names. Worth stating separately: the guest wrote no
+credentials file, so nothing about the token outlives the run on disk.
+
+The audit takes the token on stdin and keeps it in the shell's own memory. Every
+comparison is a bash pattern match, and the single external search takes its
+pattern through a process substitution, because an audit that wrote the secret
+into the guest's argv or filesystem would manufacture the finding it exists to
+rule out.
 
 Guest commands go through `ssh -T` rather than `limactl shell`. limactl
 allocates a pty when its own stdout is a terminal, and a pty echoes stdin back

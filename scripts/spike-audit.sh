@@ -18,11 +18,16 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: spike-audit < token-on-stdin
+Usage: spike-audit [ROOT...] < token-on-stdin
 
 Run on the worker, with the token the run was given on stdin. Reports where
 that value can be found: in any process's arguments, in any process's
 environment, and anywhere under the searched roots on disk.
+
+ROOT defaults to /home /root /tmp /var/tmp /etc, which is everything a session
+on a worker can write to. Naming roots narrows the disk search; a full default
+sweep costs about seventy seconds on a developer laptop and under a second on a
+fresh worker, so the tests pass their own directory.
 
 Prints one JSON object. `argv_hits` and `disk_hits` are the A6 assertions and
 must be zero. `environ_hits` is expected to be non-zero — the environment is
@@ -31,7 +36,9 @@ observed rather than assumed.
 EOF
 }
 
-[[ ${1:-} != "-h" && ${1:-} != "--help" ]] || { usage; exit 0; }
+case "${1:-}" in
+  -h | --help) usage; exit 0 ;;
+esac
 
 IFS= read -r token || true
 [[ -n $token ]] || { echo "spike-audit: no token on stdin" >&2; exit 2; }
@@ -40,6 +47,13 @@ IFS= read -r token || true
 # world-readable and immutable, and a token cannot have been written into it by
 # a running session; everything a session can write to is below these.
 roots=(/home /root /tmp /var/tmp /etc)
+[[ $# -eq 0 ]] || roots=("$@")
+
+# A root that is not there would be skipped by grep and reported as nothing
+# found, which for an audit is the wrong answer rather than a missing one.
+for root in "${roots[@]}"; do
+  [[ -e $root ]] || { echo "spike-audit: no such root: $root" >&2; exit 2; }
+done
 
 argv_hits=0
 argv_examples=()
