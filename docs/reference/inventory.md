@@ -27,7 +27,8 @@
 `nix/packages/worker-vm-image.nix` — builds the qcow2 NixOS image for worker VMs
 `docs/handoffs/2026-07-25-1756-barbarosa-design-docs-and-spike-plan.md` — handoff: vision and risk docs written, S1 unblocked
 `docs/spikes/s1-burn-and-ceiling.md` — spike S1 protocol, results, and burn-and-ceiling analysis
-`docs/risks-and-spikes.md` — risk register and spike plan: seven assumptions, five spikes
+`docs/product-owner/risks-and-spikes.md` — live risk register: seven open assumptions (A8–A14), five proposed spikes (S6–S10)
+`docs/product-owner/archive/2026-08-04-risks-and-spikes.md` — archived register: A1–A7 and S1–S5, spike phase closed 2026-08-04
 `docs/handoffs/2026-08-03-2335-calibration-measured-and-s4-closed.md` — handoff: 7k output tokens per window point, S4 closed
 `docs/handoffs/2026-07-26-0159-spikes-measured-a1-a3-refuted-governor-unblocked.md` — handoff: A1 and A3 refuted, usage endpoint found
 `docs/handoffs/2026-08-03-2043-usage-endpoint-rate-limits-its-own-reading.md` — handoff: endpoint rate-limits its own reading; calibration parked
@@ -43,5 +44,8 @@
 `docs/usage-oracle.md` — documents the oauth/usage endpoint and window calibration results
 `docs/worker-vm.md` — documents the Lima NixOS worker VM setup and operation
 `docs/vision.md` — vision and MVP definition for the barbarosa project
+`docs/product-owner/README.md` — what the product-owner directory holds and why it is split from the architecture docs
+`docs/product-owner/discovery-notes.md` — the spec's three roles, the morning presentation, and one recorded no-go
+`docs/product-owner/release-1.md` — release one's target outcome, the three guards, and the build order
 `flake.nix` — Nix flake: inputs, packages, devenv, and nixDir wiring
 `.gitignore` — excludes Nix build outputs, devenv dirs, and raw spike captures

@@ -29,12 +29,12 @@ back.
 ## Where the register stands
 
 Measured against real runs; the numbers are in
-[s1-burn-and-ceiling.md](spikes/s1-burn-and-ceiling.md).
+[s1-burn-and-ceiling.md](../../spikes/s1-burn-and-ceiling.md).
 
 | ID | Status |
 |----|--------|
 | A1 | **Refuted at three workers.** Three concurrent sessions cost 0.95x what a fitted solo model predicts. Untested at four, since the four-worker batch was cut short by an exhausted window rather than by a concurrency cap. |
-| A2 | **Held, and priced.** The five-hour window holds about $20 of the notional cost the CLI already reports, measured across six runs spanning a factor of five in token mix. A job of the shape this project runs costs $0.4–$1.1, so a window holds roughly twenty to fifty of them, and `--max-budget-usd` bounds window consumption rather than merely token spend. [usage-oracle.md](usage-oracle.md) carries the table and the caveats. |
+| A2 | **Held, and priced.** The five-hour window holds about $20 of the notional cost the CLI already reports, measured across six runs spanning a factor of five in token mix. A job of the shape this project runs costs $0.4–$1.1, so a window holds roughly twenty to fifty of them, and `--max-budget-usd` bounds window consumption rather than merely token spend. [usage-oracle.md](../../usage-oracle.md) carries the table and the caveats. |
 | A3 | **Refuted.** The rejection carries no reset field. The time appears only inside the prose of `result`, as a clock time with no date or offset. |
 | A4, A5 | Untested. Both still need the session-portability spike. |
 | A6 | **Held, audited on a live worker.** Mid-job, the token appears in no process's arguments and in no file under `/home`, `/root`, `/tmp`, `/var/tmp` or `/etc`; it appears in two process environments, which is the channel it is delivered through, and the guest writes no credentials file. The job also survives its connection: killing the wrapper with SIGKILL left `spike-run` running in its own session, and `spike-sandbox --attach` rejoined it and collected the result. |
@@ -130,6 +130,46 @@ this by design. Workers are disposable, every result lands as a branch I
 review before it merges, and one run can only affect one repo on one
 throwaway VM. If that containment weakens (auto-merge, shared workers, or
 secrets that outlive a job), it becomes a real risk worth a spike.
+
+Two of those three supports are now gone. The paragraph above is kept as
+written, because it records what the containment rested on before the job
+model was worked out.
+
+### The containment weakened · 2026-08-07
+
+Storming out the job model removed both of the structural supports, and it
+did so for reasons that have nothing to do with security. Neither change was
+made carelessly, but neither was made with this paragraph in view either,
+which is why it is worth writing down before the code exists.
+
+**Workers are no longer disposable.** They are pooled and reused, and they
+keep cached clones between jobs so that a run does not pay for a full fetch
+over a WAN every time. A worker that survives its job accumulates state,
+which is the opposite of what "throwaway VM" promised. What replaces the
+guarantee is narrower: one run per worker at a time, and a workspace that is
+a fresh directory named for the run. The working trees are clean because
+nothing was there, not because anything cleaned them.
+
+**A run is no longer confined to one repository.** A job names a workspace,
+which is a set of repositories, and the session may clone others it
+discovers it needs mid-run. Pre-declaring the set as a permission boundary
+was considered and rejected: it makes the worker markedly less capable than
+the laptop it stands in for, and the point of the system is that it feels
+like the same environment running while I sleep.
+
+The answer is to constrain the operation rather than the repository. Reads
+anywhere I can read. Writes that cannot force-push, cannot delete, and land
+only on branches under a namespace the job owns. That keeps the one support
+still standing — nothing merges without me reading it — and stops a
+misbehaving session from destroying work that is already mine.
+
+**Secrets outliving a job is still a choice, and I am keeping it.** Nothing
+about pooling forces a credential to persist. The subscription token is
+piped over stdin per run and lives only in process memory, which is what A6
+audited. A push credential can be delivered the same way, loaded into a
+per-run `ssh-agent`, and die with the run. It does not inherit A6's property
+by being similar; it inherits it by being delivered the same way and
+audited the same way. That is a claim to test, not to assume.
 
 ## A boundary, not a spike: Terms of Service
 

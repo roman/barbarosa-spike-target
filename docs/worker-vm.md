@@ -7,7 +7,7 @@ is granted `bypassPermissions` either way, since a session that cannot run
 commands under-reports burn. The VM bounds where that grant reaches.
 
 The same machine definition is the prerequisite
-[risks-and-spikes.md](risks-and-spikes.md) names for S3 and S4, so standing it
+[risks-and-spikes.md](product-owner/archive/2026-08-04-risks-and-spikes.md) names for S3 and S4, so standing it
 up locally settles those two without a DigitalOcean droplet.
 
 ## Nothing is mounted
