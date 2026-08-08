@@ -2,7 +2,7 @@
 
 **Status:** protocol written · pre-run · 2026-07-25
 
-S1 settles A1 and A2 from [risks-and-spikes.md](../product-owner/archive/2026-08-04-risks-and-spikes.md):
+S1 settles A1 and A2 from [risks-and-spikes.md](../product-manager/archive/2026-08-04-risks-and-spikes.md):
 whether the token's rate window caps parallelism ahead of the VM count, and
 whether a real coding task's burn fits the Max allowance at hobby cadence. A
 laptop and the Max token are the whole setup.
@@ -19,7 +19,7 @@ sustains hobby cadence. Both fields sit in `~/.claude/.credentials.json` under
 
 ## Running one task
 
-Runs go through the [worker VM](../worker-vm.md), which needs the task file
+Runs go through the [worker VM](../developer/worker-vm.md), which needs the task file
 committed and `CLAUDE_CODE_OAUTH_TOKEN` exported:
 
 ```
@@ -176,7 +176,7 @@ every run of s1-03 produced between one and three, alone or in a batch. s1-03
 asks for seven test cases under two constraints that pull against each other,
 and something about that shape sends the model into unbounded deliberation.
 
-[risks-and-spikes.md](../product-owner/archive/2026-08-04-risks-and-spikes.md) treats "loop until the allowance
+[risks-and-spikes.md](../product-manager/archive/2026-08-04-risks-and-spikes.md) treats "loop until the allowance
 is gone" as a contained risk on the grounds that workers are disposable and
 every result lands as a reviewable branch. Containment held for the repository and
 the machine. It did nothing for the allowance, which is shared, and which two

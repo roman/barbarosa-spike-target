@@ -84,4 +84,4 @@ Every worker authenticates with the same Max-subscription token, so they
 share one rolling rate-limit window. Parallelism is bounded by that window,
 no matter how many droplets I run. That is why the governor outranks the
 pool, and why the MVP measures usage from day one even before it acts on it.
-The details are in [risks-and-spikes.md](product-owner/archive/2026-08-04-risks-and-spikes.md).
+The details are in [risks-and-spikes.md](product-manager/archive/2026-08-04-risks-and-spikes.md).

@@ -79,7 +79,7 @@ schema moves.
 
 Reading it is a single-user account holder reading their own usage with their
 own credential, which sits inside the posture
-[risks-and-spikes.md](product-owner/archive/2026-08-04-risks-and-spikes.md) already records.
+[risks-and-spikes.md](../product-manager/archive/2026-08-04-risks-and-spikes.md) already records.
 
 ## Calibration this makes cheap
 

@@ -27,8 +27,8 @@
 `nix/packages/worker-vm-image.nix` — builds the qcow2 NixOS image for worker VMs
 `docs/handoffs/2026-07-25-1756-barbarosa-design-docs-and-spike-plan.md` — handoff: vision and risk docs written, S1 unblocked
 `docs/spikes/s1-burn-and-ceiling.md` — spike S1 protocol, results, and burn-and-ceiling analysis
-`docs/product-owner/risks-and-spikes.md` — live risk register: seven open assumptions (A8–A14), five proposed spikes (S6–S10)
-`docs/product-owner/archive/2026-08-04-risks-and-spikes.md` — archived register: A1–A7 and S1–S5, spike phase closed 2026-08-04
+`docs/product-manager/risks-and-spikes.md` — live register: three risks (RSK1–RSK3), nine open assumptions (A8–A16), seven spikes (SPK6–SPK12)
+`docs/product-manager/archive/2026-08-04-risks-and-spikes.md` — archived register: A1–A7 and S1–S5, spike phase closed 2026-08-04
 `docs/handoffs/2026-08-03-2335-calibration-measured-and-s4-closed.md` — handoff: 7k output tokens per window point, S4 closed
 `docs/handoffs/2026-07-26-0159-spikes-measured-a1-a3-refuted-governor-unblocked.md` — handoff: A1 and A3 refuted, usage endpoint found
 `docs/handoffs/2026-08-03-2043-usage-endpoint-rate-limits-its-own-reading.md` — handoff: endpoint rate-limits its own reading; calibration parked
@@ -41,11 +41,13 @@
 `docs/spikes/tasks/s1-01.md` — task file: implement spike-usage.sh (s1-01)
 `docs/spikes/tasks/s4-01.md` — task file: write docs/reference/spike-run.md (s4-01)
 `docs/spikes/tasks/s1-04.md` — task file: fix double-counting bug in spike-usage.sh (s1-04)
-`docs/usage-oracle.md` — documents the oauth/usage endpoint and window calibration results
-`docs/worker-vm.md` — documents the Lima NixOS worker VM setup and operation
+`docs/developer/usage-oracle.md` — documents the oauth/usage endpoint and window calibration results
+`docs/developer/worker-vm.md` — documents the Lima NixOS worker VM setup and operation
+`docs/README.md` — how the documentation is filed by role, and where to put a new document
+`docs/developer/job-model-decisions.md` — the job state model and the containment boundary it rests on
 `docs/vision.md` — vision and MVP definition for the barbarosa project
-`docs/product-owner/README.md` — what the product-owner directory holds and why it is split from the architecture docs
-`docs/product-owner/discovery-notes.md` — the spec's three roles, the morning presentation, and one recorded no-go
-`docs/product-owner/release-1.md` — release one's target outcome, the three guards, and the build order
+`docs/product-manager/README.md` — what the product-manager directory holds and why it is split from the developer docs
+`docs/product-manager/discovery-notes.md` — dated findings (DVRY1–DVRY4) that survived past the sessions that produced them
+`docs/product-manager/release-1.md` — release one's target outcome, the three guards, and the build order
 `flake.nix` — Nix flake: inputs, packages, devenv, and nixDir wiring
 `.gitignore` — excludes Nix build outputs, devenv dirs, and raw spike captures

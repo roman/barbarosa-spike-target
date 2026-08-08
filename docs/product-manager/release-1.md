@@ -35,11 +35,11 @@ machine that can delete a repository — puts the unrecoverable failure last.
 Three ways the night can end catastrophically. They are not equivalent, and
 the difference decides the build order.
 
-| Guard | Failure | Recoverable |
-|-------|---------|-------------|
-| Blast radius | Repositories gone through push privileges going wrong | **No** |
-| Cost | A lot of money spent on VM time | Yes, once |
-| Allowance | The weekly quota burned with nothing to show for it | Yes, once |
+| Guard | Risk | Failure | Recoverable | Spike |
+|-------|------|---------|-------------|-------|
+| Blast radius | RSK1 | Repositories gone through push privileges going wrong | **No** | SPK6 |
+| Cost | RSK2 | A lot of money spent on VM time | Yes, once | SPK11 |
+| Allowance | RSK3 | The weekly quota burned with nothing to show for it | Yes, once | SPK12 |
 
 Cost and allowance are the same problem wearing two hats, and the answer to
 both was arrived at during mapping: put the work on hold and resume
@@ -68,7 +68,7 @@ environment running overnight.
 That analysis is explicit that the credential does not inherit A6's audited
 property by resembling it — it inherits it by being delivered and audited the
 same way, which is a claim to test. It is carried in the live register as A8
-and A9, and S6 is the spike that settles both. Release one is where that
+and A9, and SPK6 is the spike that settles both. Release one is where that
 happens: the first task, not an assumption the rest rests on.
 
 ## Build order

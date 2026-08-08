@@ -132,7 +132,7 @@ installed on this machine gave the mechanism: a GET to
 `https://api.anthropic.com/api/oauth/usage` carrying the subscription's OAuth
 token, returning a utilization percentage and an ISO-8601 `resets_at` for a
 five-hour window and a seven-day one. Confirmed live at 8% and 12%. The finding
-is written up in [usage-oracle.md](../usage-oracle.md).
+is written up in [usage-oracle.md](../developer/usage-oracle.md).
 
 Three consequences. The reset time is machine-readable after all, before
 dispatch rather than after rejection. A seven-day window exists that the design
