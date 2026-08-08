@@ -1,13 +1,17 @@
 # barbarosa — discovery notes
 
-**Status:** 2026-08-08 · findings from a story-mapping session
+Findings that survived a session, each carrying the date it was made. The
+maps and transcripts they came from are not kept: a written story map reads
+as a vacation photo to anyone who was not in the session, and what is worth
+keeping is whatever still means something six months later.
 
-Four things came out of telling barbarosa's primary journey aloud. The map
-itself is not kept: a written story map reads as a vacation photo to anyone
-who was not in the session, and the findings below are what survived the
-question of whether they would still mean anything in six months.
+Identifiers are assigned once and never renumbered, so `DVRY3` points at the
+same finding for the life of the project. New findings append rather than
+reorder.
 
-## The socrates spec carries three jobs
+## DVRY1 — The socrates spec carries three jobs
+
+*2026-08-08*
 
 | When | What the spec does |
 |------|--------------------|
@@ -24,7 +28,9 @@ adjust the agent or the prompt — it is to reiterate on the spec session and
 run again. Every loop closes on the same document. That makes spec quality
 the highest-leverage variable in the system, and it is currently unmeasured.
 
-## The morning presentation is load-bearing
+## DVRY2 — The morning presentation is load-bearing
+
+*2026-08-08*
 
 Reviewing produced code is the largest part of what makes delegated work
 expensive, and the intent is to review high-level architecture rather than
@@ -36,7 +42,9 @@ finishing touch to add once the pipeline works gets the dependency backwards:
 without it the diff comes back, and the review cost that motivated the whole
 project returns with it.
 
-## The evidence already exists, in two halves worth keeping apart
+## DVRY3 — The evidence already exists, in two halves worth keeping apart
+
+*2026-08-08*
 
 Each ticket carries outcomes that should hold true, written from the spec
 before the work starts. Each agent session in the ralph loop produces a
@@ -51,7 +59,9 @@ Conflating them is the trap. "Tested to work effectively" sounds like
 evidence and is not, when the testing and the report both come from the
 session under review.
 
-## Reviewing a codebase and reporting improvements: no-go
+## DVRY4 — Reviewing a codebase and reporting improvements: no-go
+
+*2026-08-08*
 
 This surfaced as a second use case — point an agent at a repository, get back
 a report of refactorings and simplifications. It shares almost nothing with
