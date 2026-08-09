@@ -28,6 +28,7 @@ Assumptions are how a risk is currently held shut.
 | RSK1 | Repositories destroyed through push privileges going wrong | **No** | A8, A9 · SPK6 |
 | RSK2 | Cloud spend runs away overnight | Yes, once | A15 · SPK11 |
 | RSK3 | The weekly allowance burned with nothing to show for it | Yes, once | A16 · SPK12 |
+| RSK4 | The night never runs, because whatever dispatches the work stopped when the laptop did | Yes, but the night is gone | A17 · SPK13 |
 
 RSK1 is the only one that cannot be walked back, which is why it is settled
 first and why the release that proves it comes before the release that proves
@@ -36,6 +37,11 @@ the work is any good.
 RSK2 and RSK3 are the same shape — a budget exhausted — and differ in whose
 budget. One is money and the other is allowance, and only the first can be
 solved by paying more.
+
+RSK4 costs nothing and fails the release anyway. Release one is written
+around closing the lid, so a dispatcher that closes with it produces a
+morning where nothing happened and nothing broke. That reads as a pass
+against every guard and a failure against the outcome.
 
 ## The unknowns, ranked worst-first
 
@@ -53,6 +59,7 @@ are the only entries whose failure cannot be walked back.
 | A14 | A run stopped at a cost or allowance ceiling can resume without losing the work already done | Two of the three catastrophic outcomes are budget exhaustion, and holding beats aborting only if the hold is cheap | Exhausting the budget means losing the night's work, so the ceiling has to be set pessimistically and most of the allowance goes unused | SPK10 |
 | A15 | Cloud spend on worker VMs can be capped so that a night cannot run away | `--max-budget-usd` bounds what a run draws from the subscription. It says nothing about what the machines underneath it cost, and nothing has ever measured that | The overnight failure mode is a bill rather than a stalled job, and it is discovered at the end of the month | SPK11 |
 | A16 | The weekly allowance can be sized well enough to set a ceiling against it | The seven-day window is the limit this account actually hits. It is still unsized, because no single job moves it more than its own precision | A ceiling against the weekly window is guesswork, and passing every five-hour check can still exhaust the week — which locks the account for days | SPK12 |
+| A17 | Whatever dispatches jobs can run somewhere that survives the laptop closing | Every document names a control plane and none of them says where it runs. The target outcome of release one begins with closing the lid | The dispatcher lives in the session or on the laptop, so the night ends when the operator goes to bed and the whole release proves nothing | SPK13 |
 
 ## The spikes
 
@@ -65,6 +72,7 @@ are the only entries whose failure cannot be walked back.
 | SPK10 | A14 | Stop a run at a synthetic ceiling mid-ticket and resume it |
 | SPK11 | A15 · RSK2 | Run a worker for a measured hour, price it against the provider's own billing, then set a cap and confirm a run past it is stopped rather than billed |
 | SPK12 | A16 · RSK3 | Keep appending `spike-weekly` rows across days and difference them; the answer needs elapsed time rather than another experiment |
+| SPK13 | A17 · RSK4 | Put the dispatcher somewhere that is not the laptop, close the lid, and confirm a job it dispatched afterwards ran |
 
 SPK6 comes first and is not negotiable — it is the only one whose failure
 costs something that cannot be rebuilt. SPK7 and SPK8 are the ones that
@@ -73,6 +81,10 @@ real failure to justify them.
 
 SPK12 is already running. It needs days to pass rather than work to be done,
 so it costs nothing to leave open and cannot be hurried by starting it again.
+
+SPK13 belongs next to SPK6 rather than after it. It is cheap, it needs no
+credential, and until it reports back every other spike is measuring a night
+that might not have run.
 
 ## A boundary, not a spike: agent blast radius
 

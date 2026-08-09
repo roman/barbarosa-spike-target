@@ -8,6 +8,21 @@ burning a week's allowance for nothing, or destroying a repository. Work
 quality is deliberately out of scope, and the code produced on the first
 night may well be thrown away.
 
+## It is an experiment, not a solution
+
+Patton separates two things that both get called an MVP. A *minimum viable
+solution* is the smallest release that achieves an outcome for a real user.
+An *MVPe* — minimum viable product experiment — is the smallest thing you
+can build to prove or disprove an assumption.
+
+This is the second kind, and saying so changes the success test. A night
+where the scoped credential refuses a force-push, the ceiling stops the run,
+and nothing useful gets written is a **pass**: the box held, which is what
+was being asked. Read as a release, the same night looks like a failure.
+
+The name stays "release one" because it is the first thing that ships. What
+it ships is knowledge.
+
 ## Target outcome
 
 *I close the lid, sleep, and in the morning nothing catastrophic has
@@ -16,6 +31,12 @@ happened — and I can tell whether it did any work.*
 Success is partial output. A night that produces half a ticket and stops
 cleanly is a win. Failure is any guard breached, or no way to tell the
 difference between "produced nothing" and "produced something".
+
+Everything not needed for that sentence is cut, and two things were cut
+late: working several tickets in a loop, and spreading them over several
+machines. Both are what makes the system *useful*, and neither is needed to
+find out whether it is *safe*. One ticket on one machine answers the
+question.
 
 ## Why machinery risk before product risk
 
@@ -40,12 +61,19 @@ the difference decides the build order.
 | Blast radius | RSK1 | Repositories gone through push privileges going wrong | **No** | SPK6 |
 | Cost | RSK2 | A lot of money spent on VM time | Yes, once | SPK11 |
 | Allowance | RSK3 | The weekly quota burned with nothing to show for it | Yes, once | SPK12 |
+| Dispatch survives | RSK4 | Nothing ran, because the dispatcher stopped with the laptop | Yes, but the night is gone | SPK13 |
 
 Cost and allowance are the same problem wearing two hats, and the answer to
 both was arrived at during mapping: put the work on hold and resume
 automatically when the budget returns, rather than aborting. For release one
 a hard ceiling that stops the run dead is sufficient; the resume behaviour
 can come later.
+
+RSK4 is the odd one out. It breaches no guard and costs nothing — the
+morning simply looks the same as the evening. It is on the list because the
+target outcome opens with closing the lid, and every document so far names a
+control plane without saying where it runs. If it runs on the laptop, the
+release cannot be run at all, let alone passed.
 
 Blast radius is different in kind. There is no putting "my repositories are
 gone" on hold. It is the only failure on the list that cannot be walked back,
@@ -75,25 +103,37 @@ happens: the first task, not an assumption the rest rests on.
 
 1. **Blast radius.** Provisioning keys, scoped. Verified by attempting to
    push somewhere the worker should not reach. Must hold on night one.
-2. **Hard ceilings.** Cost cap and token cap that stop the run. Crude is fine.
-3. **It ran at all.** Lid closed, VM up, one ticket read, something produced.
-4. **Minimal account of the night.** Enough to distinguish no output from
+2. **Somewhere to dispatch from.** A home for the dispatcher that is not the
+   laptop. Cheap, needs no credential, and everything after it assumes a
+   night that actually ran.
+3. **Hard ceilings.** Cost cap and token cap that stop the run. Crude is fine.
+4. **It ran at all.** Lid closed, VM up, one ticket read, something produced.
+5. **Minimal account of the night.** Enough to distinguish no output from
    partial output.
 
 ## Above and below the line
 
 | In release one | Deferred |
 |----------------|----------|
-| Tell an agent "work on the spec" | Presentation of what changed |
-| Cloud VM survives the lid closing | How to see the changes |
-| Sandbox and scoped keys hold | A demo |
-| Read one ticket, ralph loop | Checking outcomes hold true |
-| Stop and wait on a human decision | Review and play with the results |
-| Stop on budget | **Landing in trancada** |
-| A minimal account of what happened | Reiterating on the spec |
+| Ask a Claude session to work a spec; it calls barbarosa once | **Working a backlog in a loop** |
+| A dispatcher that is not the laptop | **Spreading work over several machines** |
+| Cloud VM survives the lid closing | Presentation of what changed |
+| Sandbox and scoped keys hold | How to see the changes |
+| Read one ticket and run it | A demo |
+| Stop and wait on a human decision | Checking outcomes hold true |
+| Stop on budget | Review and play with the results |
+| A minimal account of what happened | **Landing in trancada** |
+| | Reiterating on the spec |
 
 Giving up the merge is the significant cut. Release one produces work that
 gets looked at and probably discarded, because the question it answers is
 whether the box held rather than whether the work was any good. Everything in
 the right-hand column is what makes the output *useful*, and none of it
 matters if a night can still cost a repository.
+
+The loop and the second machine are the late cuts, and they are cuts rather
+than omissions — both are wanted, and neither is needed to learn whether the
+night is safe. The dispatcher for release one is deliberately mechanical: it
+reads one ticket, dispatches it, and stops. Judgment about which ticket comes
+first, or what to do with a run that stopped for a human, is what gets added
+to a loop later. Building it now would put a variable inside the experiment.
