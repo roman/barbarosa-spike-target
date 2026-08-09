@@ -1,0 +1,352 @@
+#+TITLE: Timeline 1: the events, and what each one means
+#+AUTHOR: barbarosa
+#+DATE: 2026-08-07
+#+OPTIONS: toc:nil num:nil
+#+STARTUP: showall
+
+/Status: in progress · storming Timeline 1 · 2026-08-07/
+
+Twenty-three domain events describe one job going through barbarosa, from the
+moment it arrives to the moment the worker is free again. This page defines each
+one. The reasoning that produced them — why admission is per run, why the pool is
+checked before the window, why money appears at all — is in
+[[file:developer/job-model-decisions.md][job-model-decisions.md]], and is not repeated
+here.
+
+The board itself is
+[[file:diagrams/timeline-1-events.puml][diagrams/timeline-1-events.puml]]. Read
+it alongside this page: the row across the middle is the path where everything
+goes right, and everything below it is an alternative rather than a later step.
+
+Timeline 2 is separate and not covered here. It holds the readings of the shared
+capacity, which moves whether or not barbarosa is running.
+
+* Contents
+
+- [[*Three nouns, first][Three nouns, first]]
+- [[*The path where everything goes right][The path where everything goes right]]
+  - [[*JobSubmitted][JobSubmitted]]
+  - [[*WorkerClaimed][WorkerClaimed]]
+  - [[*RunAdmitted][RunAdmitted]]
+  - [[*RepositorySynchronised][RepositorySynchronised]]
+  - [[*RepositoryCloned][RepositoryCloned]]
+  - [[*BranchCut][BranchCut]]
+  - [[*SubscriptionTokenInjected][SubscriptionTokenInjected]]
+  - [[*PushCredentialInjected][PushCredentialInjected]]
+  - [[*WorkspacePrepared][WorkspacePrepared]]
+  - [[*RunStarted][RunStarted]]
+  - [[*RunFinished][RunFinished]]
+  - [[*BranchAdvanced][BranchAdvanced]]
+  - [[*BranchUnchanged][BranchUnchanged]]
+  - [[*CapacityUsageEstimated][CapacityUsageEstimated]]
+  - [[*WorkspaceDiscarded][WorkspaceDiscarded]]
+  - [[*WorkerReleased][WorkerReleased]]
+- [[*When a job never starts][When a job never starts]]
+  - [[*JobRejected][JobRejected]]
+  - [[*JobDeferred][JobDeferred]]
+  - [[*DeferralElapsed][DeferralElapsed]]
+- [[*When a run ends badly][When a run ends badly]]
+  - [[*CapacityCeilingReached][CapacityCeilingReached]]
+  - [[*SharedCapacityExhausted][SharedCapacityExhausted]]
+  - [[*RunCrashed][RunCrashed]]
+- [[*What we learn afterwards][What we learn afterwards]]
+  - [[*RepositoryAddedToWorkspace][RepositoryAddedToWorkspace]]
+- [[*Open questions][Open questions]]
+
+* Three nouns, first
+
+Every event below is about one of three things, and the definitions do most of
+the work.
+
+A *Job* is what the operator asked for. It holds the identity they keep — the
+~job_id~ — and it carries where it came from, because that decides what happens
+when capacity is short.
+
+A *Workspace* is the set of repositories a session is pointed at. It starts as
+the set the job named and can grow while the run is going.
+
+A *Run* is one ~claude -p~ invocation. It holds the prompt it was actually
+given, which is not necessarily the prompt the operator wrote.
+
+* The path where everything goes right
+
+** JobSubmitted
+
+The operator's request arrived and was taken in. From this moment a ~job_id~
+exists and the operator can ask about it.
+
+Two paths produce this event and the difference matters later. A /session
+submission/ comes from a person in a conversation, driving the work with
+barbarosa. A /backlog submission/ comes from a task tracker — beads, holding
+tasks in the repository — drained by something that runs without a person
+present.
+
+The job carries which one it was. Nothing else on the timeline reads it except
+admission.
+
+** WorkerClaimed
+
+A worker was taken from the pool and is now this job's, exclusively. One run per
+worker at a time.
+
+A claimed worker keeps whatever repositories it has cached from earlier jobs,
+which is the reason the pool exists at all. Claiming happens before the capacity
+check, because a pool check is free and local while a capacity reading comes from
+an endpoint that rate-limits its own reading.
+
+** RunAdmitted
+
+There is enough shared capacity to spend now, so a Run comes into existence.
+
+This is the birth of the Run, not its start. Between here and ~RunStarted~ sit
+the repositories, the branches and the credentials. If any of that fails, the Run
+never starts and no capacity was spent.
+
+A job that needs a second run passes through this event again. Capacity is
+checked each time, because time has passed.
+
+** RepositorySynchronised
+
+A repository in the workspace is at the commit the branch will be cut from.
+
+This fires when the worker already had the repository and brought it up to date.
+The event says nothing about how — whether it came from a cache, a fetch, or
+anything else is mechanism.
+
+** RepositoryCloned
+
+A repository the worker had never seen is now present, at the same base commit.
+
+The alternative to ~RepositorySynchronised~, reaching the same state. It is kept
+as its own event because it says something true about the worker's store: it did
+not have this repository, and now it does.
+
+** BranchCut
+
+A branch was created on a repository, before the session started.
+
+Cutting it early is deliberate. It means there is always something to push, even
+when the run crashes, and it keeps branch-naming conventions out of the task
+text. ~worker-vm.md~ records that the wrapper counts commits rather than trusting
+the fetch, precisely because it cut the branch itself.
+
+** SubscriptionTokenInjected
+
+The Max-subscription token reached the worker.
+
+One token per account, shared by every worker, which is why there is one capacity
+window no matter how many machines run. A6 audited its delivery: piped over
+stdin, never in argv, never on disk, present in two process environments.
+
+** PushCredentialInjected
+
+The credential that can write to the remotes reached the worker.
+
+A different secret with a different consequence. Compromise means someone writes
+to your repositories rather than spending your capacity. It is delivered per run
+into a per-run ~ssh-agent~ so it never reaches disk, and it dies with the run.
+
+It inherits nothing from A6. Delivered the same way, audited never.
+
+** WorkspacePrepared
+
+Everything the session needs is true: repositories present at their base,
+branches cut, working trees clean, credentials in place.
+
+This is a gate rather than a step. The trees are clean because the workspace is a
+fresh directory named for the run, so nothing was there to be dirty — no cleanup
+step made it so.
+
+** RunStarted
+
+The session is running, detached, and we are no longer in control.
+
+~spike-run~ writes a runner script to the worker and launches it under ~setsid~
+with its streams redirected, so the connection that started it can go away. The
+exit code comes back through a file.
+
+This is the boundary where aborting stops being free. Before it, everything set
+up can be thrown away at no cost. After it, capacity has been spent and cannot be
+recovered.
+
+There is no way to talk to a running session. ~claude -p~ takes one prompt and
+runs to completion, so steering means stopping the run and starting another.
+
+** RunFinished
+
+The session ended normally — a clean exit and a clean stop reason.
+
+It claims nothing about whether the work was done. A session can exit cleanly
+having decided the task was impossible, or having misread it. Nothing in
+barbarosa judges that; the operator does, when they read the branch.
+
+This is the one ending the agent chose. The other three were imposed on it.
+
+** BranchAdvanced
+
+A branch moved past the base commit and reached the remote.
+
+Once per repository. The worker pushes, not the control plane, and it pushes
+whatever was committed regardless of how the run ended — committing is the
+agent's judgment, pushing is only transport.
+
+Repositories the session discovered are pushed too. The declared set is a seeding
+hint for the cache, not a permission boundary.
+
+The branch URL is not an event. It is derivable from the repository and the
+branch name the moment this fires.
+
+** BranchUnchanged
+
+A branch was pushed and matched its base. The session wrote nothing there.
+
+The counterpart to ~BranchAdvanced~, also once per repository. It deliberately
+does not say the run produced nothing — the session may have written to a
+database, sent a message, or changed something barbarosa never looks at.
+
+** CapacityUsageEstimated
+
+How much of the shared window this run consumed, derived rather than measured.
+
+A single run cannot be weighed. The capacity figure moves in bursts, so a
+before-and-after reading catches a run's cost only when a tick falls inside the
+interval — ~cal-02~ recorded a delta of zero for a real 332-second run. The
+estimate comes from the notional cost the CLI reports, at about $0.21 per
+utilization point.
+
+The word "estimated" is load-bearing. Anything that treats this as a measurement
+will be wrong in ways that do not announce themselves.
+
+** WorkspaceDiscarded
+
+The run's directory was deleted.
+
+It happens after the result is collected, in that order. A failed run has to stay
+readable — ~spike-run~ keeps whole run directories precisely so a failure can be
+re-read rather than re-run out of the same window.
+
+** WorkerReleased
+
+The worker went back to the pool and can be claimed again.
+
+It keeps its cached repositories, which is the entire reason workers are pooled
+rather than destroyed. Release is also the only thing that makes a full pool
+non-full, so it is what turns a rejected job into something worth submitting
+again.
+
+It fires from two places: the end of a run, and a deferred job giving its worker
+back rather than holding it against a clock.
+
+* When a job never starts
+
+Two events end a job before any Run exists, and which one fires depends on where
+the job came from.
+
+** JobRejected
+
+The job was refused and no ~job_id~ was issued. Terminal and synchronous — the
+operator finds out immediately.
+
+Two conditions produce it. The pool had no free worker, or a session submission
+found capacity short. Queueing was rejected deliberately: it brings ordering,
+starvation, and a promise about when the job will run that barbarosa cannot keep.
+
+This is the exception to ~vision.md~'s promise of an id returned immediately.
+
+** JobDeferred
+
+The job exists, holds its id, and will try again at a known time.
+
+Only backlog submissions reach this. Nobody is waiting, and capacity refilling
+overnight is the entire point of that path. The tool returns a ~job_id~ with a
+state and a "not before" time.
+
+The claimed worker is released rather than held. Waiting for ~resets_at~ with a
+worker idle would starve the pool for a rejection that could have been avoided.
+
+** DeferralElapsed
+
+The deferral time arrived.
+
+A time expiry is a fact rather than a request — it cannot be refused, which is
+why it is an event and not a command. Nothing else brings a deferred job back,
+and the retry can be deferred again if something else spent the capacity
+meanwhile.
+
+* When a run ends badly
+
+Three endings are imposed on the run rather than chosen by it. All three still
+reach ~BranchAdvanced~ or ~BranchUnchanged~, because the branch was cut before
+the session started and the worker pushes regardless.
+
+** CapacityCeilingReached
+
+The run hit /our/ limit on how much of the shared window one run may consume.
+
+~--max-budget-usd~ is required on every run, and comparing ~total_cost_usd~
+against it is how a reader tells a run that finished from one that was cut off.
+The ceiling earned its place: two runs spent forty percent of a window emitting
+nothing but deliberation, and the only reason that was visible is that the
+ceiling stopped them and said so.
+
+The job's own ceiling is enforced at admission and never becomes an ending.
+
+** SharedCapacityExhausted
+
+The run hit /their/ limit. The account-wide window is gone.
+
+This should never fire, because admission checks capacity first. When it does,
+one of three things was true: the reading was stale, the operator was working and
+spent the difference, or another worker's run spent it after the reading.
+
+So it is more than an ending. It is the only feedback barbarosa gets about how
+wrong its admission margin is, and nothing currently consumes it.
+
+A3 established that the rejection itself carries no machine-readable reset time —
+the time appears only inside the prose of ~result~, as a clock time with no date
+or offset. The usable signal is ~resets_at~ from the capacity endpoint, read
+before dispatch.
+
+** RunCrashed
+
+The run ended for any other reason: an API error, the CLI dying, output that
+would not parse.
+
+Coarse on purpose. Three causes with one consequence, and Vernon's granularity
+rule says to model a fine-grained event only when it matters to the core domain.
+The detail is not lost — ~spike-run~ keeps ~is_error~, ~subtype~,
+~api_error_status~, and the raw output.
+
+* What we learn afterwards
+
+** RepositoryAddedToWorkspace
+
+The session cloned a repository the job did not name.
+
+This is the only event on the board that barbarosa does not cause and cannot
+observe as it happens. The session publishes nothing; what it leaves behind is
+visible in the workspace, in the branches it pushed, and in the transcript.
+
+So it is detected, late, by looking. It matters because it changes what to check
+for commits and what the worker's store holds afterwards, and because it says the
+job needed something it was not given.
+
+Most of what a session does is not a domain event. Tool calls and turns are
+noise. This one earns a sticky.
+
+* Open questions
+
+Five hot spots are on the board, and each is a real unknown rather than a naming
+argument:
+
+- Whether an ending of the run ends the job, or only the run.
+- What a job did when two repositories committed and one did not.
+- That a cached workspace carries state between jobs, which is the containment
+  boundary ~risks-and-spikes.md~ used to rest on.
+- That admission rests on a reading which is always behind.
+- That the push credential has never been audited.
+
+One more is not on the board. A backlog job that finds no free worker is
+currently rejected, the same as a session job. That looks wrong for the path
+whose entire purpose is waiting, and a worker frees up in minutes rather than
+hours.

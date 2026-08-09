@@ -1,0 +1,147 @@
+@startuml
+!include EventStorming.iuml
+
+' barbarosa · Timeline 1 — the work.
+' Domain events only. Commands, actors and aggregates come after the main
+' sequence is agreed. Timeline 2 (the capacity, which moves without us)
+' is separate.
+'
+' The row across the middle is the path where everything goes right.
+' Everything below it is an alternative, not a later step.
+'
+' A Job is what the operator asked for, and holds the identity they keep.
+' It also carries where it came from. A session submission is interactive
+' and cannot be made to wait. A backlog submission is the overnight case
+' and waiting is what it is for.
+' A Workspace is the set of repositories a session is pointed at.
+' A Run is one `claude -p` invocation, and holds the prompt it was given.
+'
+' Names are CamelCase on purpose. An awkward name is the point: it is the
+' cheapest signal that the event is wrong.
+
+DomainEvent('JobSubmitted', JobSubmitted)
+DomainEvent('WorkerClaimed', WorkerClaimed)
+DomainEvent('RunAdmitted', RunAdmitted)
+
+Process('Once per repository in the workspace', PerRepoSetup) {
+    DomainEvent('RepositorySynchronised', RepositorySynchronised)
+    DomainEvent('RepositoryCloned', RepositoryCloned)
+    DomainEvent('BranchCut', BranchCut)
+}
+
+DomainEvent('SubscriptionTokenInjected', SubscriptionTokenInjected)
+DomainEvent('PushCredentialInjected', PushCredentialInjected)
+DomainEvent('WorkspacePrepared', WorkspacePrepared)
+DomainEvent('RunStarted', RunStarted)
+DomainEvent('RunFinished', RunFinished)
+
+Process('Once per repository in the workspace', PerRepoResult) {
+    DomainEvent('BranchAdvanced', BranchAdvanced)
+    DomainEvent('BranchUnchanged', BranchUnchanged)
+}
+
+DomainEvent('CapacityUsageEstimated', CapacityUsageEstimated)
+DomainEvent('WorkspaceDiscarded', WorkspaceDiscarded)
+DomainEvent('WorkerReleased', WorkerReleased)
+
+DomainEvent('JobRejected', JobRejected)
+DomainEvent('JobDeferred', JobDeferred)
+DomainEvent('DeferralElapsed', DeferralElapsed)
+DomainEvent('CapacityCeilingReached', CapacityCeilingReached)
+DomainEvent('SharedCapacityExhausted', SharedCapacityExhausted)
+DomainEvent('RunCrashed', RunCrashed)
+
+Process('Detected after the run, not observed as it happened', Detected) {
+    DomainEvent('RepositoryAddedToWorkspace', RepositoryAddedToWorkspace)
+}
+
+Blocker('Admission rests on a reading that is always behind — the figure moves in bursts, and the endpoint rate-limits its own reading', StaleReading)
+Blocker('A cached workspace carries state between jobs. Disposability was the containment boundary.', CacheVsDisposable)
+Blocker('The push credential inherits nothing from A6. Delivered the same way, but audited never. Needs its own spike.', PushCredentialUnaudited)
+Blocker('Two repositories commit and one does not. What did the job do?', PartialResult)
+Blocker('Does an ending of the run end the job, or only the run?', EndingOwnership)
+
+' The path where everything goes right. The pool is checked before the
+' window, because a pool check is free and local while a window reading
+' comes from an endpoint that rate-limits its own reading.
+JobSubmitted - WorkerClaimed_Input
+WorkerClaimed - RunAdmitted_Input
+RunAdmitted - RepositorySynchronised_Input
+RepositorySynchronised - BranchCut_Input
+BranchCut - SubscriptionTokenInjected_Input
+SubscriptionTokenInjected - PushCredentialInjected_Input
+PushCredentialInjected - WorkspacePrepared_Input
+WorkspacePrepared - RunStarted_Input
+RunStarted - RunFinished_Input
+RunFinished - BranchAdvanced_Input
+' The branch URL is not an event. It is derivable from the repository
+' and the branch name the moment BranchAdvanced fires, so it belongs to
+' whatever the operator reads, not to the timeline.
+' Estimated, not measured. A single run cannot be weighed: the window
+' figure moves in bursts, so a before-and-after delta is a lower bound,
+' and cal-02 recorded zero for a real 332-second run. The estimate comes
+' from the notional cost at about $0.21 per utilization point.
+BranchAdvanced - CapacityUsageEstimated_Input
+CapacityUsageEstimated - WorkspaceDiscarded_Input
+WorkspaceDiscarded - WorkerReleased_Input
+
+' No free worker. Terminal, and synchronous: the operator gets a refusal
+' instead of a job id. Queueing was rejected deliberately.
+JobSubmitted -- JobRejected_Input
+
+' Not enough window. What happens next depends on where the Job came
+' from. A Job submitted from a session is rejected: a person is waiting,
+' and a suspended job becomes something to chase. A Job drawn from the
+' backlog is deferred, because nobody is watching and the window
+' refilling overnight is the entire point.
+'
+' Either way the claimed worker goes back to the pool rather than idling
+' against a clock.
+WorkerClaimed -- JobRejected_Input
+WorkerClaimed -- JobDeferred_Input
+JobDeferred -- WorkerReleased_Input
+
+' A time expiry is a fact, not a request. It cannot be refused, and the
+' backlog path needs it: nothing else brings a deferred Job back.
+JobDeferred -- DeferralElapsed_Input
+DeferralElapsed -- WorkerClaimed_Input
+
+' A repository the worker has never seen
+RunAdmitted -- RepositoryCloned_Input
+RepositoryCloned -- BranchCut_Input
+
+' Four endings, each named for what stopped the run. Three are imposed:
+' our ceiling, their window, a crash. RunFinished is the one the agent
+' chose, and it claims nothing about whether the goal was met.
+'
+' CapacityCeilingReached and SharedCapacityExhausted are the same
+' resource and different owners. The first is our limit on one run's
+' share. The second is the account-wide window, which every worker
+' draws on, gone.
+RunStarted -- CapacityCeilingReached_Input
+RunStarted -- SharedCapacityExhausted_Input
+RunStarted -- RunCrashed_Input
+
+' The push happened either way. The branch either moved past the base
+' or it did not. Neither event claims the session produced nothing —
+' it may have written somewhere we never look.
+RunFinished -- BranchUnchanged_Input
+
+' A released Worker keeps its cached repositories and can be claimed
+' again. Destroying one is an infrastructure concern: nothing in the
+' journey asks for it.
+
+' The run outlives whatever is watching it, and the polling that finds
+' out it ended is plumbing rather than domain, so it has no stickies.
+note "The reasoning behind every name and rule on this board lives in\ndocs/job-model-decisions.md. It is not repeated here." as SeeDecisions
+SeeDecisions .. RunStarted
+
+
+' Hot spots
+StaleReading -- RunAdmitted
+CacheVsDisposable -- RepositorySynchronised
+PushCredentialUnaudited -- PushCredentialInjected
+PartialResult -- BranchUnchanged
+EndingOwnership -- RunFinished
+
+@enduml

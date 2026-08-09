@@ -32,6 +32,8 @@
 `docs/handoffs/2026-08-03-2335-calibration-measured-and-s4-closed.md` — handoff: 7k output tokens per window point, S4 closed
 `docs/handoffs/2026-07-26-0159-spikes-measured-a1-a3-refuted-governor-unblocked.md` — handoff: A1 and A3 refuted, usage endpoint found
 `docs/handoffs/2026-08-03-2043-usage-endpoint-rate-limits-its-own-reading.md` — handoff: endpoint rate-limits its own reading; calibration parked
+`docs/handoffs/2026-08-04-1115-spike-phase-closed-window-counts-cost.md` — handoff: window charges cost not generation; spike phase closed
+`docs/handoffs/2026-08-08-1402-docs-filed-by-role-release-one-sliced.md` — handoff: docs filed by role, release one sliced, RSK/SPK vocabulary
 `docs/spikes/tasks/cal-01.md` — task file: implement spike-window-cache.sh (cal-01)
 `docs/spikes/tasks/cal-03.md` — task file: produce docs/reference/inventory.md (cal-03)
 `docs/spikes/tasks/s1-03.md` — task file: implement spike-run.test.sh (s1-03)
@@ -45,6 +47,9 @@
 `docs/developer/worker-vm.md` — documents the Lima NixOS worker VM setup and operation
 `docs/README.md` — how the documentation is filed by role, and where to put a new document
 `docs/developer/job-model-decisions.md` — the job state model and the containment boundary it rests on
+`docs/timeline-1-events.org` — defines each of the twenty-three domain events on the Timeline 1 board
+`docs/diagrams/timeline-1-events.puml` — EventStorming board for Timeline 1, the path one job takes
+`docs/handoffs/2026-08-08-1705-job-model-stormed-release-one-cut-to-an-experiment.md` — handoff: job model stormed, dispatcher has no home, release one cut to an MVPe
 `docs/vision.md` — vision and MVP definition for the barbarosa project
 `docs/product-manager/README.md` — what the product-manager directory holds and why it is split from the developer docs
 `docs/product-manager/discovery-notes.md` — dated findings (DVRY1–DVRY4) that survived past the sessions that produced them
