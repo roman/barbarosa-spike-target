@@ -10,14 +10,19 @@ assignee: Roman Gonzalez
 parent: bar-m36e
 tags: [spike, release-1, rsk4]
 ---
-# SPK13: Give the dispatcher a home that is not the laptop
+# SPK13: Run a night on machines that are not the laptop
 
 ## Context
 
 Something has to hand a job to a worker and stay alive until that job is
 done. The documents call it the control plane, or the dispatcher.
 
-No document says what machine it runs on.
+No document said what machine it runs on. The ticket was opened to pick one,
+and it asked only about the dispatcher.
+
+That was too narrow. A worker is a Lima VM on the laptop, so it sleeps when the
+lid does. Moving the dispatcher alone would have left the night dying exactly
+as before, for a different reason.
 
 ## Problem
 
@@ -32,27 +37,50 @@ that was never tested did not hold; it was never asked.
 Every other spike sits on top of this one, because each is measuring a night
 that may never have happened.
 
-The work is cheap. It needs no credentials and no new safety machinery, which
-is why it runs alongside SPK6 instead of queueing behind it.
+## Decided
+
+Both the dispatcher and the worker move to DigitalOcean, on 2026-08-09. A local
+VM has been tested as far as it can be, and provisioning the machine is part of
+the workflow under test rather than setup that precedes it.
+
+The image format is settled and proven rather than assumed.
+`nix/packages/worker-do-image.nix` builds a 661 MB gzipped qcow2 with
+`claude-code` in its closure, using `nixos-generators`' `do` format. It is
+marked provisional because it duplicates the package list from
+`nix/modules/nixos/worker.nix`, which cannot be imported as it stands: that
+module pulls in `${inputs.nixos-lima}/lima.nix`. Both images should end up
+sharing one module and differing only in `format`, and that refactor belongs to
+whoever starts this.
 
 ## What is not yet decided
 
-What the dispatcher runs on. A cloud VM, an always-on machine at home, or
-something else. Nobody has picked one, and this ticket is where that gets
-picked.
+Whether the dispatcher and the worker share a droplet or take one each. Sharing
+is cheaper and couples the thing that must survive to the thing being contained.
 
-The shape below was proposed by an assistant and has not been agreed by the
-operator. Check it is the right test before building to it.
+How a droplet is created and destroyed, and by what. A droplet billed hourly and
+forgotten is the failure SPK11 exists to catch, and `s-1vcpu-2gb` is $0.0179 an
+hour.
+
+What replaces the containment `lima.yaml` provided. Nothing is mounted, no ports
+are forwarded and no host resolver is shared, all of which existed to protect
+the laptop from the guest. A droplet has no laptop to protect. It has a public
+address, an SSH surface, and a bill — a different threat model, not a smaller
+one.
+
+Whether the existing `nixos-2505` custom image is used as a base. It is NixOS
+25.05 from October and this repo pins 25.11, so building fresh is closer to what
+the decision asked for.
 
 ## Definition of done
 
-- A job is dispatched, and its start time falls **after** the laptop lid
-  closed. A job started before the lid does not count: the worker already
-  survives a closed connection on its own, under `setsid`
-  (`docs/developer/worker-vm.md`), so an early start proves nothing about the
-  dispatcher.
-- The account of the night carries that job, with its start time. The account
-  is the evidence, and the harness writes it — not the session.
+- A job is dispatched, and its start time falls **after** the laptop lid closed.
+  A job started before the lid does not count: a worker already survives a
+  closed connection on its own, under `setsid`
+  (`docs/developer/worker-vm.md`), so an early start proves nothing.
+- No part of the run depends on the laptop being awake. That is the widened
+  claim, and it is what the original ticket would have missed.
+- The account carries that job, with its start time. The account is the
+  evidence, and the harness writes it — not the session.
 - A17 gets its answer written into
   `docs/product-manager/risks-and-spikes.md`, and leaves the live register.
 
