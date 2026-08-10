@@ -1,6 +1,6 @@
 ---
 id: bar-2sb5
-status: closed
+status: open
 deps: []
 links: []
 created: 2026-08-09T07:45:06Z
@@ -64,3 +64,7 @@ An assistant wrote the check below. You have not agreed to it.
 **2026-08-10T04:39:40Z**
 
 Closed as not real work, on the operator's call. No provider is chosen and every worker so far is a Lima VM on the laptop, so there is no cloud bill to measure or cap. Reopen if workers move to a paid provider; RSK2 comes back with them.
+
+**2026-08-10T04:43:38Z**
+
+Reopened. It was closed earlier today because no provider was chosen and every worker was a Lima VM on the laptop. Both premises stopped being true within the hour: DigitalOcean is now the provider and the workers move there. RSK2 is a real risk again, and cloud spend is now the failure mode nobody is watching. Close it again if you disagree; the reasoning above is what changed, not the judgement.
