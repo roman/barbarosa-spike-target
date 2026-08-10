@@ -10,3 +10,4 @@ result-*
 spikes/*/runs/
 spikes/*/batch/
 spikes/*/.ledger.lock
+spikes/*/.account.lock

@@ -69,9 +69,48 @@ over stdin per run, so it stays out of argv and off the worker's disk.
 EOF
 }
 
+# Every failure that reaches here is part of the night's account, so the reason
+# is kept for the exit handler to write down. The ending is not set here: by the
+# time the capture is being collected the run has already ended for a reason of
+# its own, and overwriting it with "the wrapper died" would lose the answer.
 sandbox_die() {
   echo "spike-sandbox: $1" >&2
+  ACCOUNT_DETAIL="$1"
   exit 2
+}
+
+# The account is armed before anything can fail and written from a trap, because
+# the case it exists to catch is the night that produced no run at all. A row
+# written only on the paths that reached a guest would be missing from exactly
+# the mornings that need it.
+sandbox_arm_account() {
+  ACCOUNT_OUT="$1/account.jsonl"
+  ACCOUNT_LABEL="$2"
+  ACCOUNT_ENDING="RunNeverStarted"
+  ACCOUNT_STARTED_AT=""
+  ACCOUNT_EXIT_CODE=""
+  ACCOUNT_COMMITS=""
+  ACCOUNT_DETAIL=""
+  mkdir -p "$1"
+  trap sandbox_on_exit EXIT
+}
+
+sandbox_on_exit() {
+  rm -f "${RUNTIME_LIMA_YAML:-}"
+  [[ -n ${ACCOUNT_ENDING:-} ]] || return 0
+
+  local args=(--out "$ACCOUNT_OUT" --label "$ACCOUNT_LABEL" --ending "$ACCOUNT_ENDING")
+  [[ -n $ACCOUNT_STARTED_AT ]] && args+=(--started-at "$ACCOUNT_STARTED_AT")
+  [[ -n $ACCOUNT_EXIT_CODE ]] && args+=(--exit-code "$ACCOUNT_EXIT_CODE")
+  [[ -n $ACCOUNT_COMMITS ]] && args+=(--commits "$ACCOUNT_COMMITS")
+  [[ -n $ACCOUNT_DETAIL ]] && args+=(--detail "$ACCOUNT_DETAIL")
+  [[ -n ${WORK_BRANCH:-} ]] && args+=(--branch "$WORK_BRANCH")
+  [[ -n ${INSTANCE:-} ]] && args+=(--worker "$INSTANCE")
+
+  # A failure to record the night must not also decide its exit status: the
+  # run's own outcome is the one the caller is owed.
+  "$SPIKE_ACCOUNT" "${args[@]}" ||
+    echo "spike-sandbox: could not write the account row to $ACCOUNT_OUT" >&2
 }
 
 # Every guest command goes through ssh with an explicit -T. limactl shell
@@ -111,13 +150,29 @@ sandbox_main() {
   [[ -n $model ]] || { sandbox_usage >&2; sandbox_die "--model is required"; }
   [[ -n $permission_mode ]] || { sandbox_usage >&2; sandbox_die "--permission-mode is required"; }
   [[ -n $max_budget_usd ]] || { sandbox_usage >&2; sandbox_die "--max-budget-usd is required"; }
+
+  # Armed here, before the token and the repository are checked, because an
+  # expired token is the likeliest way for an unattended night to produce no
+  # run at all — and a check that refuses before the account exists leaves that
+  # night indistinguishable from one nobody scheduled.
+  out_dir="$(realpath -m "$out_dir")"
+  sandbox_arm_account "$out_dir" "$label"
+
+  # Warming builds an image and boots a worker without running anything, so
+  # there is no night to account for. It is cleared here rather than at the end
+  # of the warm path, so a warm that fails partway does not invent a night
+  # nobody intended to run. Arming still happened, because the exit handler also
+  # owns the temporary Lima config.
+  if [[ -n $warm ]]; then
+    ACCOUNT_ENDING=""
+  fi
+
   [[ -n ${CLAUDE_CODE_OAUTH_TOKEN:-} ]] || sandbox_die "CLAUDE_CODE_OAUTH_TOKEN is unset; run \`claude setup-token\` on the host"
   sandbox_check_token
 
   PROJECT_ROOT="$(git rev-parse --show-toplevel)"
   PROJECT_NAME="$(basename "$PROJECT_ROOT")"
   WORK_BRANCH="spike/$label"
-  out_dir="$(realpath -m "$out_dir")"
 
   # Lima names allow neither underscores nor uppercase, and the label regex
   # permits both.
@@ -143,7 +198,14 @@ sandbox_main() {
   # the repository under a live session.
   if [[ -n $attach ]]; then
     local attach_rc=0
+    # Committing to watch a job this wrapper did not start, so the same default
+    # applies as after a launch: if it dies or gives up here, it stopped
+    # watching rather than found that nothing ran. ACCOUNT_STARTED_AT stays
+    # unset either way — the wrapper that launched the job is the one that knows
+    # when, and guessing here would date the night wrongly.
+    ACCOUNT_ENDING="WrapperStoppedWatching"
     sandbox_wait_for_spike "$label" || attach_rc=$?
+    sandbox_record_ending "$attach_rc"
     sandbox_pull_capture "$out_dir" || sandbox_die "capture was lost; recover it from $GUEST_OUT_DIR with: limactl shell $INSTANCE"
     sandbox_pull_branch
     return "$attach_rc"
@@ -161,11 +223,27 @@ sandbox_main() {
 
   local run_rc=0
   sandbox_run_spike "$label" "$TASK_FILE_REL" "$model" "$permission_mode" "$max_budget_usd" || run_rc=$?
+  sandbox_record_ending "$run_rc"
 
   sandbox_pull_capture "$out_dir" || sandbox_die "capture was lost; recover it from $GUEST_OUT_DIR with: limactl shell $INSTANCE"
   sandbox_pull_branch
 
   return "$run_rc"
+}
+
+# The host sees a code, not a reason. A run stopped at its cost ceiling and a
+# run that died of an API error both arrive here as a non-zero number, so both
+# are recorded as RunCrashed and the code is kept verbatim. Splitting them needs
+# a ceiling to have actually fired once, so its code can be read rather than
+# assumed.
+sandbox_record_ending() {
+  local rc="$1"
+  ACCOUNT_EXIT_CODE="$rc"
+  if [[ $rc -eq 0 ]]; then
+    ACCOUNT_ENDING="RunFinished"
+  else
+    ACCOUNT_ENDING="RunCrashed"
+  fi
 }
 
 # `claude setup-token` runs an interactive browser flow and prints prose around
@@ -206,10 +284,9 @@ sandbox_preflight() {
   [[ -f $task_file ]] || sandbox_die "task file not found: $task_file"
 
   if [[ -n "$(git -C "$PROJECT_ROOT" status --porcelain --untracked-files=no)" ]]; then
-    echo "spike-sandbox: host worktree has uncommitted changes" >&2
     echo "               the guest only sees committed work; commit or stash first" >&2
     git -C "$PROJECT_ROOT" status --short --untracked-files=no >&2
-    exit 2
+    sandbox_die "host worktree has uncommitted changes"
   fi
 
   TASK_FILE_REL="$(realpath --relative-to="$PROJECT_ROOT" "$task_file")"
@@ -254,9 +331,8 @@ sandbox_build_image() {
   printf '%s\n' "$img" >"$stamp"
 
   # Lima does not expand env references in images.location, so substitute here.
+  # Removed by the exit handler, which already owns EXIT for the account row.
   RUNTIME_LIMA_YAML="$(mktemp /tmp/barbarosa-lima-XXXXXX.yaml)"
-  # shellcheck disable=SC2064
-  trap "rm -f '$RUNTIME_LIMA_YAML'" EXIT
   sed "s|__SANDBOX_VM_IMAGE__|$SANDBOX_VM_IMAGE|g" "$SANDBOX_LIMA_YAML" >"$RUNTIME_LIMA_YAML"
 }
 
@@ -324,7 +400,16 @@ sandbox_seed_project() {
 sandbox_run_spike() {
   local label="$1" task_file_rel="$2" model="$3" permission_mode="$4" max_budget_usd="$5"
 
-  sandbox_launch_spike "$label" "$task_file_rel" "$model" "$permission_mode" "$max_budget_usd"
+  # A failed launch has to stop here rather than return. The caller runs this
+  # under `|| run_rc=$?`, which suppresses errexit for everything it calls, so
+  # falling through would reach the wait — and the wait would find the marker
+  # file from the previous run under this label, because clearing that directory
+  # is the first thing the launch does and the launch is what just failed. A run
+  # that never started would then be recorded as finished, with yesterday's exit
+  # code. Dying instead leaves the ending at RunNeverStarted, which is what
+  # happened.
+  sandbox_launch_spike "$label" "$task_file_rel" "$model" "$permission_mode" "$max_budget_usd" ||
+    sandbox_die "could not launch $label on $INSTANCE"
   sandbox_wait_for_spike "$label"
 }
 
@@ -336,7 +421,12 @@ sandbox_launch_spike() {
   local label="$1" task_file_rel="$2" model="$3" permission_mode="$4" max_budget_usd="$5"
   echo ">>> Launching $label in VM (model: $model, mode: $permission_mode)"
 
-  sandbox_ssh "cat > '$GUEST_RUNNER'" <<EOF
+  # Checked explicitly, like the launch below it. The caller suppresses errexit
+  # for this whole function, so a guest that could not be written to would
+  # otherwise go unnoticed and then be launched against a missing or stale
+  # runner — which exits 0, because the child is detached, leaving the wrapper
+  # polling for a marker nothing will ever write.
+  sandbox_ssh "cat > '$GUEST_RUNNER'" <<EOF || return $?
 #!/usr/bin/env bash
 # Not errexit: the exit code of the run is the payload, so a failing run has to
 # reach the marker write rather than abort before it.
@@ -377,7 +467,21 @@ EOF
       # Long enough for setsid to fork; the wait loop tolerates it not having
       # started, so this only keeps the common case quiet.
       sleep 1
-    "
+    " || return $?
+
+  # Recorded only once the guest has the job, so a launch that failed leaves
+  # both of these unset and the night is accounted for as one that never
+  # started. The host's clock rather than the guest's: spike-run stamps its own
+  # start minutes later on a cold worker, and not at all when the guest never
+  # gets that far, while "did a job start after the lid closed" is a question
+  # about this instant.
+  ACCOUNT_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  # From here the run outlives this wrapper, so the truthful default becomes
+  # that the wrapper stopped watching rather than that nothing ran. Without it a
+  # SIGTERM before the marker appears would record RunNeverStarted over a start
+  # time, which is a row that contradicts itself. sandbox_record_ending replaces
+  # it the moment a real outcome is known.
+  ACCOUNT_ENDING="WrapperStoppedWatching"
 }
 
 # Polls for the marker over a fresh connection each time. Every failure here is
@@ -398,6 +502,10 @@ sandbox_wait_for_spike() {
     fi
 
     if [[ $waited -ge $SANDBOX_RUN_TIMEOUT ]]; then
+      # Both callers set this before waiting, and setting it again costs
+      # nothing next to a row whose ending contradicts its own detail. The job
+      # is detached, so expiring here bounds the watching rather than the run.
+      ACCOUNT_ENDING="WrapperStoppedWatching"
       sandbox_die "job did not finish within ${SANDBOX_RUN_TIMEOUT}s; it may still be running. Inspect with: limactl shell $INSTANCE, and recover from $GUEST_OUT_DIR"
     fi
 
@@ -442,6 +550,8 @@ sandbox_pull_branch() {
 
   if [[ $rc -ne 0 ]]; then
     echo "warning: could not fetch '$WORK_BRANCH' from the VM" >&2
+    # ACCOUNT_COMMITS stays unset, so the account says the branch never came
+    # back rather than that it came back empty. Those are different mornings.
     return
   fi
 
@@ -449,6 +559,7 @@ sandbox_pull_branch() {
   # than trust the fetch succeeding.
   local commits
   commits="$(git -C "$PROJECT_ROOT" rev-list --count "HEAD..$WORK_BRANCH" 2>/dev/null || echo 0)"
+  ACCOUNT_COMMITS="$commits"
   if [[ $commits == 0 ]]; then
     echo ">>> Session committed nothing; branch '$WORK_BRANCH' matches HEAD" >&2
   else

@@ -3,6 +3,7 @@ inputs:
 
 let
   lima = import ../../lib/lima.nix inputs { inherit pkgs; };
+  spike-account = import ../spike-account inputs { inherit pkgs lib; };
 in
 pkgs.writeShellApplication {
   name = "spike-sandbox";
@@ -18,8 +19,12 @@ pkgs.writeShellApplication {
     pkgs.util-linux
   ];
 
+  # Named as a store path for the same reason spike-weekly names its poller:
+  # installed on its own, this script has no sibling on PATH to discover, and an
+  # unresolved account writer would lose the night rather than the row.
   text = ''
     export SANDBOX_LIMA_YAML='${./lima.yaml}'
+    export SPIKE_ACCOUNT='${spike-account}/bin/spike-account'
 
     ${builtins.readFile ./sandbox-lib.sh}
 

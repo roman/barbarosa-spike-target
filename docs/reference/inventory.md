@@ -54,5 +54,10 @@
 `docs/product-manager/README.md` — what the product-manager directory holds and why it is split from the developer docs
 `docs/product-manager/discovery-notes.md` — dated findings (DVRY1–DVRY4) that survived past the sessions that produced them
 `docs/product-manager/release-1.md` — release one's target outcome, the three guards, and the build order
+`scripts/spike-account.sh` — records why a run stopped and whether it left commits; reads the account back
+`scripts/spike-account.test.sh` — test suite for spike-account.sh
+`nix/packages/spike-account/default.nix` — Nix package for spike-account.sh
+`nix/packages/spike-sandbox/sandbox-lib.test.sh` — test suite for the sandbox wrapper's account rows
+`docs/developer/account-of-the-night.md` — why the night's account is written from host facts alone
 `flake.nix` — Nix flake: inputs, packages, devenv, and nixDir wiring
 `.gitignore` — excludes Nix build outputs, devenv dirs, and raw spike captures

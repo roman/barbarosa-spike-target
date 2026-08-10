@@ -1,6 +1,6 @@
 ---
 id: bar-bwby
-status: open
+status: in_progress
 deps: []
 links: []
 created: 2026-08-09T07:45:07Z
@@ -60,3 +60,9 @@ the line for release one. Minimal is the requirement, not a compromise.
 
 - `docs/product-manager/release-1.md` — target outcome, and build order
   step 2.
+
+## Notes
+
+**2026-08-10T01:57:58Z**
+
+Built. spike-account.sh writes account.jsonl beside the ledger; spike-sandbox arms it from an EXIT trap so a night that never started still leaves a row. Endings: RunFinished, RunCrashed, RunNeverStarted, WrapperStoppedWatching. The last two are not on the events board and are recorded as owed a sticky in job-model-decisions.md. CapacityCeilingReached is not available to the account: the host sees an exit code, not a reason, so a ceiling and a crash both arrive as RunCrashed with the code kept verbatim. Reasoning is in docs/developer/account-of-the-night.md. Two known holes, both documented: SIGKILL cannot be trapped (--attach closes it), and --attach trusts whatever marker is on the worker, so attaching with no run in flight reports the previous one.

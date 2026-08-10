@@ -252,6 +252,12 @@ naming money. The dollars are how we measure. The window is what we spend.
 ## Still open
 
 - Whether an ending of the run ends the job, or only the run.
+- Two endings the board does not carry. `RunNeverStarted` and
+  `WrapperStoppedWatching` are in use by
+  [account-of-the-night.md](account-of-the-night.md), which needs them to
+  distinguish a night that produced no run from one that produced nothing. The
+  board models the job rather than the thing running it, so neither has a
+  sticky yet.
 - What a job did when two repositories committed and one did not.
 - That the cached workspace carries state between jobs, which is the
   containment boundary `../product-manager/archive/2026-08-04-risks-and-spikes.md` used to rest on.
