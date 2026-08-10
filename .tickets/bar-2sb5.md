@@ -1,6 +1,6 @@
 ---
 id: bar-2sb5
-status: open
+status: closed
 deps: []
 links: []
 created: 2026-08-09T07:45:06Z
@@ -58,3 +58,9 @@ An assistant wrote the check below. You have not agreed to it.
   RSK2 is what goes wrong, SPK11 is this work.
 - `docs/product-manager/release-1.md` — the guard table, and "cloud VM survives
   the lid closing" above the line.
+
+## Notes
+
+**2026-08-10T04:39:40Z**
+
+Closed as not real work, on the operator's call. No provider is chosen and every worker so far is a Lima VM on the laptop, so there is no cloud bill to measure or cap. Reopen if workers move to a paid provider; RSK2 comes back with them.
