@@ -25,16 +25,26 @@ Assumptions are how a risk is currently held shut.
 
 | ID | Risk | Recoverable | Held shut by |
 |----|------|-------------|--------------|
-| RSK1 | Repositories destroyed through push privileges going wrong | **No** | A8 · SPK6 · a ruleset on every target repository |
+| RSK1 | Repositories destroyed through push privileges going wrong | **No** | Settled by SPK6, and standing on a ruleset per target repository |
 | RSK2 | Cloud spend runs away overnight | Yes, once | A15 · SPK11 |
 | RSK3 | The weekly allowance burned with nothing to show for it | Yes, once | A16 · SPK12 |
 | RSK4 | The night never runs, because whatever dispatches the work stopped when the laptop did | Yes, but the night is gone | A17 · SPK13 |
 
-RSK1 now rests on a condition worth stating in the register rather than only in
-the spike that found it. The write constraints are enforced by a ruleset on the
-target repository, not by anything the credential carries. A repository with no
-ruleset gives a `contents: write` token the full range of destruction, so
-whatever onboards a target repository has to configure one.
+RSK1 is settled. SPK6 answered both A8 and A9 on 2026-08-09, and the evidence
+is in [spk6-push-credential.md](../spikes/spk6-push-credential.md).
+
+It leaves behind two standing requirements rather than a closed question, and
+both are things to build rather than assumptions to test.
+
+The write constraints are enforced by a ruleset on the target repository, not by
+anything the credential carries. A repository with no ruleset gives a
+`contents: write` token the full range of destruction, so whatever onboards a
+target repository has to configure one.
+
+The worker's credential helper is bound to `https://github.com`. Unscoped, it
+would answer any host that asked, so a session pushing to a mistyped remote
+would hand over the token. Anything that changes how a worker is given a
+credential has to keep that binding.
 
 RSK1 is the only one that cannot be walked back, which is why it is settled
 first and why the release that proves it comes before the release that proves
@@ -56,7 +66,6 @@ are the only entries whose failure cannot be walked back.
 
 | ID | Assumption | Why it matters | If it's wrong | Spike |
 |----|-----------|----------------|---------------|-------|
-| A8 | A GitHub App installation token delivered over stdin stays off argv and disk inside a worker | It is the only failure on the list that is unrecoverable — a repository destroyed does not come back | A credential with write rights rests on a pooled worker that outlives the job that needed it | SPK6 |
 | A10 | A socrates spec carries enough for an unattended agent to steer — assess the options an engineer would assess, pick one, and execute | The spec does three jobs at once; steering is the one never exercised without a human present | Nights end early and often on "human decision needed", or worse, end on decisions made badly with nobody watching | SPK7 |
 | A11 | The outcomes listed against a ticket are checkable from outside the session that produced the work | It is the only morning evidence not authored by the party under review | The morning report is narrative, the diff comes back, and the review cost that motivated barbarosa returns with it | SPK8 |
 | A12 | Unsupervised output is close enough to supervised output to be worth reviewing at all | The premise of the whole system. Supervised runs with socrates have been useful; the unsupervised half is untested | barbarosa is a supervised tool with extra steps | SPK8 |
@@ -70,7 +79,6 @@ are the only entries whose failure cannot be walked back.
 
 | ID | Settles | Shape |
 |----|---------|-------|
-| SPK6 | A8 · RSK1 | A9 is settled — see [spk6-push-credential.md](../spikes/spk6-push-credential.md). What remains is delivering a minted token into a worker and auditing it there |
 | SPK7 | A10 | Run one real ticket from an existing socrates spec unattended, and count how many times it stops for a human and what it decided when it did not |
 | SPK8 | A11, A12 | One overnight run against trancada; check the ticket's stated outcomes from outside the session, then judge the output against what a supervised run produced for comparable work |
 | SPK9 | A13 | Two runs back to back on one pooled worker, second run assuming a clean tree |
@@ -101,11 +109,15 @@ not changed: constrain the operation rather than the repository, reads
 anywhere the operator can read, writes that cannot force-push, cannot delete,
 and land only under a namespace the job owns.
 
-What that section marks as unproven is now A8 and A9 in the table above, and
-the outcome they hold shut is RSK1. The analysis was explicit that the push
-credential does not inherit A6's audited property by resembling it — it
-inherits it by being delivered and audited the same way. SPK6 is where that
-gets audited.
+What that section marked as unproven was A8 and A9, and SPK6 has since answered
+both. The analysis was explicit that the push credential does not inherit A6's
+audited property by resembling it — it inherits it by being delivered and
+audited the same way, which is what happened.
+
+One line of it now reads differently, though. "Constrain the operation rather
+than the repository" describes the intent correctly and the mechanism wrongly:
+the operation is constrained *by* the repository, through a ruleset that has to
+exist on each one.
 
 ## A boundary, not a spike: Terms of Service
 

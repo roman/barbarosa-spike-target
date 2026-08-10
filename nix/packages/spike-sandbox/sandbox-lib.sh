@@ -175,12 +175,8 @@ sandbox_main() {
   [[ -n ${CLAUDE_CODE_OAUTH_TOKEN:-} ]] || sandbox_die "CLAUDE_CODE_OAUTH_TOKEN is unset; run \`claude setup-token\` on the host"
   sandbox_check_token
 
-  # The two secrets cross as one line each and are read in order, so a newline
-  # inside either desynchronises the pair: the guest would take half of one as
-  # the whole of the other and fail minutes later as an authentication error
-  # with no obvious cause.
-  [[ ${BARBAROSA_PUSH_TOKEN:-} != *$'\n'* ]] ||
-    sandbox_die "BARBAROSA_PUSH_TOKEN spans multiple lines; it holds command output rather than a token"
+  [[ -z ${BARBAROSA_PUSH_TOKEN:-} ]] ||
+    sandbox_check_secret_line BARBAROSA_PUSH_TOKEN "$BARBAROSA_PUSH_TOKEN"
 
   PROJECT_ROOT="$(git rev-parse --show-toplevel)"
   PROJECT_NAME="$(basename "$PROJECT_ROOT")"
@@ -262,13 +258,26 @@ sandbox_record_ending() {
 # the token, so `$(claude setup-token)` captures the prose too. Only the first
 # line of the value crosses to the guest, which turns into a 401 three minutes
 # and one VM boot later. These checks reject the mangled shapes here instead.
+# Both secrets cross as one line each and are read back in order, so anything
+# that changes a value's line count or its edges desynchronises the pair or
+# arrives subtly wrong. A carriage return is the one that hides best: it
+# survives `read`, is invisible in a terminal, and surfaces as a 401 minutes
+# later with nothing to point at.
+sandbox_check_secret_line() {
+  local name="$1" value="$2"
+
+  [[ $value != *$'\n'* ]] ||
+    sandbox_die "$name spans multiple lines; it holds command output rather than a secret"
+  [[ $value != *$'\r'* ]] ||
+    sandbox_die "$name contains a carriage return; it was captured on a machine using CRLF line endings"
+  [[ $value == "${value#[[:space:]]}" && $value == "${value%[[:space:]]}" ]] ||
+    sandbox_die "$name has leading or trailing whitespace"
+}
+
 sandbox_check_token() {
   local token="$CLAUDE_CODE_OAUTH_TOKEN"
 
-  [[ $token != *$'\n'* ]] ||
-    sandbox_die "CLAUDE_CODE_OAUTH_TOKEN spans multiple lines; it holds command output rather than a token"
-  [[ $token == "${token#[[:space:]]}" && $token == "${token%[[:space:]]}" ]] ||
-    sandbox_die "CLAUDE_CODE_OAUTH_TOKEN has leading or trailing whitespace"
+  sandbox_check_secret_line CLAUDE_CODE_OAUTH_TOKEN "$token"
   # An API key here fails as a 401, and the tempting repair -- moving it to
   # ANTHROPIC_API_KEY -- runs the spike on metered credits that never touch the
   # subscription's window. That run bills real money and answers the allowance
@@ -395,6 +404,12 @@ sandbox_seed_project() {
   # http.extraHeader` would land it in argv. Both break A8 by the back door,
   # which is why the helper exists rather than either shortcut. \$ is escaped so
   # the name survives to the guest instead of expanding here.
+  #
+  # Bound to github.com rather than configured for every host. An unscoped
+  # helper answers any host that asks, so a session pushing to a mistyped
+  # remote or following a redirect would hand the installation token to
+  # whoever was on the other end. It is the only containment the helper can
+  # offer, since the session holds the token in its own environment regardless.
   sandbox_ssh "
     set -euo pipefail
     cd '$GUEST_PROJECT_DIR'
@@ -402,7 +417,7 @@ sandbox_seed_project() {
     git checkout -q -B '$WORK_BRANCH' origin/base
     git config user.name '$GIT_AUTHOR_NAME'
     git config user.email '$GIT_AUTHOR_EMAIL'
-    git config credential.helper '!f() { echo username=x-access-token; echo \"password=\$BARBAROSA_PUSH_TOKEN\"; }; f'
+    git config credential.https://github.com.helper '!f() { echo username=x-access-token; echo \"password=\$BARBAROSA_PUSH_TOKEN\"; }; f'
   "
 }
 

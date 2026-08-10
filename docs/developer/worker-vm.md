@@ -29,7 +29,10 @@ which has not been done.
 
 ## How the work gets in and out
 
-Git never touches GitHub, so no ssh-agent, deploy key, or PAT is involved.
+Moving the work in and out never touches GitHub, so no ssh-agent, deploy key, or
+PAT is involved in it. A session that pushes to a GitHub remote of its own uses
+the credential in [push-credential.md](push-credential.md), which travels the
+same stdin channel as the token below.
 
 Going in, the host pushes `HEAD` over Lima's per-instance SSH forward
 (`~/.lima/<instance>/ssh.config`, which uses a keypair Lima generated for

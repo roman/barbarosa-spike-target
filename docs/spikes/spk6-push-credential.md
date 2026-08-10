@@ -1,6 +1,6 @@
 # SPK6 — the scoped push credential
 
-**Status:** A9 answered · A8 half answered · run 2026-08-09
+**Status:** A8 and A9 both answered · run 2026-08-09
 **Target:** `roman/barbarosa-spike-target`, a throwaway repository created for this
 **Credential:** GitHub App `barbarosa-worker`, app id 4542395, installation 152546523
 
@@ -10,9 +10,8 @@ nobody had tested. A8 says the credential stays off argv and disk and dies with
 the run. A9 says the forge refuses the dangerous operations rather than the
 session choosing to be polite.
 
-A9 is now answered, with the refusals below. A8 is answered on scope and expiry
-and unanswered on hygiene, because the thing that delivers a token into a worker
-is not built yet.
+Both now hold. A9 holds with a condition its own wording hid, which is the part
+of this document worth reading if you read only one.
 
 ## What the credential turned out to be
 
@@ -116,6 +115,48 @@ default branch ever changes, this particular refusal moves with it.
 
 `main` finished the run on `ceb61c8`, the commit it started on.
 
+## A8: the credential inside a worker
+
+One real run, label `spk6-01`, against a worker built and booted for it. Both
+secrets crossed on the launch's stdin, one line each. The task was deliberately
+trivial — write a file, commit it — and existed only to hold a session open
+while the audit ran from outside.
+
+`scripts/spike-audit.sh` was copied into the guest as text and given each secret
+on stdin, while `claude` was running:
+
+```
+push credential:      {"argv_hits":0,"environ_hits":2,"disk_hits":0,
+                       "environ_processes":["bash","nix"],"disk_paths":[]}
+subscription token:   {"argv_hits":0,"environ_hits":2,"disk_hits":0,
+                       "environ_processes":["bash","nix"],"disk_paths":[]}
+```
+
+Zero in argv, zero on disk across `/home`, `/root`, `/tmp`, `/var/tmp` and
+`/etc`, for both. The two environment hits are the channel the secrets are
+delivered through, which A6 already recorded as the accepted exposure.
+
+The run itself finished in 80 seconds with exit code 0 and one commit, and the
+account of the night recorded it as `RunFinished`.
+
+### The gap that audit alone would have left
+
+The audit is a snapshot, and the run it watched never pushed. Git writing a
+credential to disk during a push would therefore have gone unseen. That path was
+exercised separately, on the host, with the same helper: clone, commit, push to
+`roman/barbarosa-spike-target`, then search the whole working tree for the token.
+
+Zero hits. What `.git/config` holds is the helper itself:
+
+```
+[credential]
+	helper = "!f() { echo username=x-access-token; echo \"password=$GH_TOKEN\"; }; f"
+```
+
+The variable name, not its value. That is the whole reason the helper exists
+rather than a remote URL carrying the token, which would have written it into
+exactly this file.
+
 ## What this settles, and what it does not
 
 **A9 holds.** The constraints are enforced by GitHub, against a credential that
@@ -130,10 +171,40 @@ credential decides where; the repository decides how. Whatever creates or
 onboards a target repository has to configure the ruleset, or containment is
 one forgotten setting away from absent.
 
-**A8 is half answered.** The token reaches one repository and expires in an
-hour, both read back from GitHub rather than assumed. Whether it stays off argv
-and off disk *inside a worker* is untested, because nothing yet carries a token
-into one. `spike-push-token` mints; the delivery half is unbuilt.
+**A8 holds.** The token reaches one repository, expires in an hour, and inside a
+live worker appears in no process's arguments and in no file under any root a
+session can write to — including after a real push.
+
+**What A8 does not cover.** Four things, none of them refuting it, all of them
+worth writing down rather than discovering later.
+
+*The environment stays a trusted channel.* Anything running as the same user on
+that worker can read `/proc/PID/environ`. Deliberate, and shared with the
+subscription token rather than introduced here.
+
+*The audit is a snapshot* of one eighty-second run. A credential written to disk
+late in a much longer session needs the audit run again to catch it.
+
+*A session can carry the token off the worker through its own transcript.* Git
+redacts credentials from trace output by default, but `GIT_TRACE_REDACT=0` with
+`GIT_TRACE_CURL=1` prints the `Authorization: Basic …` header, which is base64
+of `x-access-token:<token>`. Trace output reaches the session's transcript, and
+`spike-run` copies that transcript into the run directory, which the wrapper
+pulls back to the host. The token then outlives the worker on the operator's
+disk, bounded only by its one-hour expiry.
+
+*The audit matches the literal token*, so the base64 form above scores
+`disk_hits: 0`. Its roots are also `/home`, `/root`, `/tmp`, `/var/tmp` and
+`/etc`, which on NixOS excludes `/var/lib/systemd/coredump`.
+
+## What the helper is bound to
+
+The credential helper answers for `https://github.com` only, rather than for
+every host. An unscoped helper hands the token to whatever asks — a mistyped
+remote, a third-party mirror, a redirect. That is the only containment the
+helper can offer, because the session holds the token in its own environment
+regardless, and it is worth having for the case where the session is careless
+rather than hostile.
 
 ## Reproducing it
 

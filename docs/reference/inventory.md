@@ -27,7 +27,7 @@
 `nix/packages/worker-vm-image.nix` — builds the qcow2 NixOS image for worker VMs
 `docs/handoffs/2026-07-25-1756-barbarosa-design-docs-and-spike-plan.md` — handoff: vision and risk docs written, S1 unblocked
 `docs/spikes/s1-burn-and-ceiling.md` — spike S1 protocol, results, and burn-and-ceiling analysis
-`docs/product-manager/risks-and-spikes.md` — live register: three risks (RSK1–RSK3), nine open assumptions (A8–A16), seven spikes (SPK6–SPK12)
+`docs/product-manager/risks-and-spikes.md` — live register: four risks (RSK1 settled), open assumptions A10–A17, spikes SPK7–SPK13
 `docs/product-manager/archive/2026-08-04-risks-and-spikes.md` — archived register: A1–A7 and S1–S5, spike phase closed 2026-08-04
 `docs/handoffs/2026-08-03-2335-calibration-measured-and-s4-closed.md` — handoff: 7k output tokens per window point, S4 closed
 `docs/handoffs/2026-07-26-0159-spikes-measured-a1-a3-refuted-governor-unblocked.md` — handoff: A1 and A3 refuted, usage endpoint found
@@ -65,3 +65,5 @@
 `docs/developer/push-credential.md` — registering the worker's GitHub App, and how its token is minted
 `flake.nix` — Nix flake: inputs, packages, devenv, and nixDir wiring
 `.gitignore` — excludes Nix build outputs, devenv dirs, and raw spike captures
+`docs/spikes/spk6-push-credential.md` — SPK6 evidence: the credential audit and the six refused violations
+`docs/spikes/tasks/spk6-01.md` — task file: hold a session open while its credentials are audited (spk6-01)

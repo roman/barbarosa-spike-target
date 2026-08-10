@@ -41,9 +41,9 @@ assert_contains() {
   if [[ "$haystack" == *"$needle"* ]]; then _pass "$name"; else _fail "$name" "*$needle*" "$haystack"; fi
 }
 
-assert_nonzero_exit() {
-  local name="$1" rc="$2"
-  if [[ "$rc" -ne 0 ]]; then _pass "$name"; else _fail "$name" "non-zero exit" "exit 0"; fi
+assert_excludes() {
+  local name="$1" needle="$2" haystack="$3"
+  if [[ "$haystack" != *"$needle"* ]]; then _pass "$name"; else _fail "$name" "no $needle" "$haystack"; fi
 }
 
 # The wrapper execs the account writer, which in a build is an executable store
@@ -82,6 +82,10 @@ run_sandbox() {
     # production default of two hours.
     export SANDBOX_RUN_TIMEOUT="${SANDBOX_RUN_TIMEOUT:-5}"
     export SANDBOX_POLL_INTERVAL="${SANDBOX_POLL_INTERVAL:-1}"
+    # Cases opt in to a push token. Inheriting one would make the absent-token
+    # case pass against a value that was present, and would write an operator's
+    # real credential into a log under /tmp.
+    [[ -n ${STUB_KEEP_PUSH_TOKEN:-} ]] || unset BARBAROSA_PUSH_TOKEN
     # shellcheck source=./sandbox-lib.sh disable=SC1091
     source "$SCRIPT_DIR/sandbox-lib.sh"
     cd "${SANDBOX_TEST_REPO:-$REPO_ROOT}"
@@ -379,7 +383,8 @@ assert_contains "and the loss is recorded as the detail" "capture was lost" "$(j
 out_dir="$(mktemp -d)"
 stdin_log="$(mktemp)"
 argv_log="$(mktemp)"
-CLAUDE_CODE_OAUTH_TOKEN="sk-ant-oat-SUBSCRIPTIONSECRET0000000000000000000000" \
+STUB_KEEP_PUSH_TOKEN=yes \
+  CLAUDE_CODE_OAUTH_TOKEN="sk-ant-oat-SUBSCRIPTIONSECRET0000000000000000000000" \
   BARBAROSA_PUSH_TOKEN="ghs_PUSHSECRET" \
   STUB_LAUNCH_STDIN="$stdin_log" STUB_LAUNCH_ARGV="$argv_log" \
   STUB_EXIT_CODE=0 run_sandbox_clean --label acct-secrets --out-dir "$out_dir" || true
@@ -387,17 +392,13 @@ CLAUDE_CODE_OAUTH_TOKEN="sk-ant-oat-SUBSCRIPTIONSECRET0000000000000000000000" \
 delivered="$(cat "$stdin_log")"
 launched_with="$(cat "$argv_log")"
 
-assert_eq "the subscription token crosses on stdin" "true" \
-  "$([[ $delivered == *"sk-ant-oat-SUBSCRIPTIONSECRET"* ]] && echo true || echo false)"
-assert_eq "the push token crosses on stdin too" "true" \
-  "$([[ $delivered == *"ghs_PUSHSECRET"* ]] && echo true || echo false)"
+assert_contains "the subscription token crosses on stdin" "sk-ant-oat-SUBSCRIPTIONSECRET" "$delivered"
+assert_contains "the push token crosses on stdin too" "ghs_PUSHSECRET" "$delivered"
 assert_eq "one secret per line, in order" "sk-ant-oat-SUBSCRIPTIONSECRET0000000000000000000000 ghs_PUSHSECRET" \
   "$(head -2 "$stdin_log" | tr '\n' ' ' | sed 's/ $//')"
 
-assert_eq "the subscription token is not in the launch command" "true" \
-  "$([[ $launched_with != *"SUBSCRIPTIONSECRET"* ]] && echo true || echo false)"
-assert_eq "the push token is not in the launch command either" "true" \
-  "$([[ $launched_with != *"PUSHSECRET"* ]] && echo true || echo false)"
+assert_excludes "the subscription token is not in the launch command" "SUBSCRIPTIONSECRET" "$launched_with"
+assert_excludes "the push token is not in the launch command either" "PUSHSECRET" "$launched_with"
 
 rm -f "$stdin_log" "$argv_log"; rm -rf "$out_dir"
 
@@ -410,14 +411,67 @@ STUB_LAUNCH_STDIN="$stdin_log" STUB_EXIT_CODE=0 \
 assert_eq "an absent push token still sends its line" "2" "$(wc -l <"$stdin_log")"
 rm -f "$stdin_log"; rm -rf "$out_dir"
 
+# --- The credential helper the guest is given --------------------------------
+#
+# The one genuinely fragile string in the delivery: it passes through a
+# double-quoted host string, ssh, the guest's shell, a git config value, and
+# finally `sh -c` when git runs it. Every other case stubs seeding out, so
+# without this the escaping has no coverage at all — and the failure it would
+# hide is the token being expanded on the host and written into the guest's
+# .git/config, which is the exact thing the helper exists to avoid.
+
+seed_cmd="$(
+  set -uo pipefail
+  # shellcheck source=./sandbox-lib.sh disable=SC1091
+  source "$SCRIPT_DIR/sandbox-lib.sh"
+  BARBAROSA_PUSH_TOKEN="ghs_MUSTNOTAPPEAR"
+  GUEST_PROJECT_DIR=/guest/project
+  WORK_BRANCH=spike/x
+  GIT_AUTHOR_NAME=w
+  GIT_AUTHOR_EMAIL=w@example.invalid
+  # Interpolated into the push target by the caller, before any stub is reached.
+  INSTANCE=test-worker
+  PROJECT_ROOT=/does/not/matter
+  # Both channels the seeding uses. The push is a real git command against a
+  # lima host that does not exist here, so it is replaced rather than left to
+  # fail.
+  sandbox_ssh() { printf '%s\n' "$*"; }
+  sandbox_git_ssh() { :; }
+  sandbox_seed_project 2>/dev/null
+)" || true
+
+# shellcheck disable=SC2016  # the literal is the point: it must not expand
+assert_contains "the helper reads the token by name, not by value" \
+  'password=$BARBAROSA_PUSH_TOKEN' "$seed_cmd"
+assert_excludes "the token is not expanded into the guest's config" \
+  "ghs_MUSTNOTAPPEAR" "$seed_cmd"
+assert_contains "the helper is bound to github.com rather than every host" \
+  "credential.https://github.com.helper" "$seed_cmd"
+
 # A newline in either secret would desynchronise the pair on the guest.
 out_dir="$(mktemp -d)"
 rc=0
-BARBAROSA_PUSH_TOKEN="ghs_first
+STUB_KEEP_PUSH_TOKEN=yes BARBAROSA_PUSH_TOKEN="ghs_first
 ghs_second" run_sandbox_clean --label acct-badpush --out-dir "$out_dir" || rc=$?
-assert_nonzero_exit "a multi-line push token is refused" "$rc"
+assert_eq "a multi-line push token is refused" "2" "$rc"
 row="$(row_of "$out_dir")" || row=""
 assert_eq "and the refusal is accounted for" "RunNeverStarted" "$(jq -r .ending <<<"$row")"
+rm -rf "$out_dir"
+
+# A carriage return survives `read` and is invisible in a terminal, so it would
+# otherwise reach GitHub as part of the token and come back as a bare 401.
+out_dir="$(mktemp -d)"
+rc=0
+STUB_KEEP_PUSH_TOKEN=yes BARBAROSA_PUSH_TOKEN=$'ghs_crlf\r' \
+  run_sandbox_clean --label acct-crpush --out-dir "$out_dir" || rc=$?
+assert_eq "a carriage return in the push token is refused" "2" "$rc"
+rm -rf "$out_dir"
+
+out_dir="$(mktemp -d)"
+rc=0
+STUB_KEEP_PUSH_TOKEN=yes BARBAROSA_PUSH_TOKEN=" ghs_padded " \
+  run_sandbox_clean --label acct-wspush --out-dir "$out_dir" || rc=$?
+assert_eq "surrounding whitespace in the push token is refused" "2" "$rc"
 rm -rf "$out_dir"
 
 # --- Summary ----------------------------------------------------------------
