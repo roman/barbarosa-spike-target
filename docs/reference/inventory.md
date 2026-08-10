@@ -59,5 +59,9 @@
 `nix/packages/spike-account/default.nix` — Nix package for spike-account.sh
 `nix/packages/spike-sandbox/sandbox-lib.test.sh` — test suite for the sandbox wrapper's account rows
 `docs/developer/account-of-the-night.md` — why the night's account is written from host facts alone
+`scripts/spike-push-token.sh` — mints a short-lived, repository-scoped GitHub push token
+`scripts/spike-push-token.test.sh` — test suite for spike-push-token.sh
+`nix/packages/spike-push-token/default.nix` — Nix package for spike-push-token.sh
+`docs/developer/push-credential.md` — registering the worker's GitHub App, and how its token is minted
 `flake.nix` — Nix flake: inputs, packages, devenv, and nixDir wiring
 `.gitignore` — excludes Nix build outputs, devenv dirs, and raw spike captures

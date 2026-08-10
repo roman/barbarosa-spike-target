@@ -1,6 +1,6 @@
 ---
 id: bar-y2ag
-status: open
+status: in_progress
 deps: []
 links: []
 created: 2026-08-09T07:45:06Z
@@ -69,3 +69,13 @@ An assistant wrote the check below. You have not agreed to it.
 - `docs/developer/worker-vm.md` — how the subscription token is delivered and
   audited today. Copy that.
 - `docs/product-manager/release-1.md` — build order, step 1.
+
+## Notes
+
+**2026-08-10T02:51:29Z**
+
+Credential decision changed from an SSH deploy key to a GitHub App installation token, on the operator's call: the endgoal credential is the App, and A8 being written around an ssh-agent first is not a reason to test the wrong thing. The move costs less than it looks. An App token is a single-line string, so the existing stdin delivery in sandbox-lib.sh and spike-audit.sh both carry it unchanged, where a deploy key would have needed an ssh-agent and a multi-line audit. It also makes A8 stronger: the token expires in an hour, so 'dies with the run' stops being a property we maintain. A8 needs rewording away from ssh-agent before it is tested. Built so far: scripts/spike-push-token.sh mints a repo-scoped, permission-scoped token; 35 offline tests including proof the app JWT reaches curl on stdin and never argv. Registration runbook in docs/developer/push-credential.md. Not yet done: no app registered (manual, operator only), no delivery into a worker, no ruleset, A9 untouched.
+
+**2026-08-10T03:17:53Z**
+
+A9 is answered and holds. Two rulesets on roman/barbarosa-spike-target refused all six violation attempts made with the app token: force-push and delete of a job branch, creation of a branch outside the namespace, and fast-forward, forced and delete pushes to main. Both controls passed, so a worker can still do its job. Refusals captured verbatim in docs/spikes/spk6-push-credential.md. Every attempt used the app token, never the operator's credentials, because an operator who can bypass a ruleset produces a false pass. One condition the original A9 wording hid: a ruleset is configuration on a target repository, so the constraint does not travel with the credential. Every repository a worker can push to needs its own, and one without a ruleset gives a contents:write token the full range. Recorded against RSK1. A8 remains: scope and expiry are confirmed against GitHub (one repository, one hour), but the off-argv and off-disk claim inside a worker is untested because nothing yet delivers a token into one. A dated archive snapshot for A9 is left as the operator's call.

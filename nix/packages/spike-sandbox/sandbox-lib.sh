@@ -66,6 +66,11 @@ Optional:
 
 Requires CLAUDE_CODE_OAUTH_TOKEN in the environment. It is piped to the guest
 over stdin per run, so it stays out of argv and off the worker's disk.
+
+BARBAROSA_PUSH_TOKEN is optional and travels the same way. Mint one with
+spike-push-token; it expires in an hour, so mint it per run rather than keeping
+one. Without it the guest can still commit, and any push to a remote that wants
+authentication fails.
 EOF
 }
 
@@ -169,6 +174,13 @@ sandbox_main() {
 
   [[ -n ${CLAUDE_CODE_OAUTH_TOKEN:-} ]] || sandbox_die "CLAUDE_CODE_OAUTH_TOKEN is unset; run \`claude setup-token\` on the host"
   sandbox_check_token
+
+  # The two secrets cross as one line each and are read in order, so a newline
+  # inside either desynchronises the pair: the guest would take half of one as
+  # the whole of the other and fail minutes later as an authentication error
+  # with no obvious cause.
+  [[ ${BARBAROSA_PUSH_TOKEN:-} != *$'\n'* ]] ||
+    sandbox_die "BARBAROSA_PUSH_TOKEN spans multiple lines; it holds command output rather than a token"
 
   PROJECT_ROOT="$(git rev-parse --show-toplevel)"
   PROJECT_NAME="$(basename "$PROJECT_ROOT")"
@@ -377,6 +389,12 @@ sandbox_seed_project() {
   # The branch is cut here rather than asked of the session, so task text stays
   # free of naming conventions and the fetch below knows what to look for even
   # when the run failed.
+  # The credential helper is configured here and holds no secret: it reads the
+  # token from the environment of whatever runs git. Writing the token into a
+  # remote URL would land it in .git/config, and passing it as `git -c
+  # http.extraHeader` would land it in argv. Both break A8 by the back door,
+  # which is why the helper exists rather than either shortcut. \$ is escaped so
+  # the name survives to the guest instead of expanding here.
   sandbox_ssh "
     set -euo pipefail
     cd '$GUEST_PROJECT_DIR'
@@ -384,6 +402,7 @@ sandbox_seed_project() {
     git checkout -q -B '$WORK_BRANCH' origin/base
     git config user.name '$GIT_AUTHOR_NAME'
     git config user.email '$GIT_AUTHOR_EMAIL'
+    git config credential.helper '!f() { echo username=x-access-token; echo \"password=\$BARBAROSA_PUSH_TOKEN\"; }; f'
   "
 }
 
@@ -452,11 +471,17 @@ EOF
   # nothing writes it to disk. That property is what A6 asserts, and
   # spike-audit checks it against a live worker. The detached child inherits
   # the exported variable, so the property survives the change.
-  printf '%s\n' "$CLAUDE_CODE_OAUTH_TOKEN" |
+  # Two secrets now, one per line, read in the order they are written. The push
+  # credential travels exactly as the subscription token does, because A8 is the
+  # claim that it inherits that property by being delivered the same way rather
+  # than by resembling it. An unset push token still sends its line, so the
+  # second read cannot consume something that was never meant for it.
+  printf '%s\n%s\n' "$CLAUDE_CODE_OAUTH_TOKEN" "${BARBAROSA_PUSH_TOKEN:-}" |
     sandbox_ssh "
       set -euo pipefail
       IFS= read -r CLAUDE_CODE_OAUTH_TOKEN
-      export CLAUDE_CODE_OAUTH_TOKEN
+      IFS= read -r BARBAROSA_PUSH_TOKEN || BARBAROSA_PUSH_TOKEN=''
+      export CLAUDE_CODE_OAUTH_TOKEN BARBAROSA_PUSH_TOKEN
       rm -rf '$GUEST_OUT_DIR'
       mkdir -p '$GUEST_OUT_DIR'
       # setsid detaches into a new session, so the runner has no controlling

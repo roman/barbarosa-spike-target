@@ -8,6 +8,9 @@ inputs:
     (import ../lib/lima.nix inputs { inherit pkgs; })
     pkgs.jq
     pkgs.nil
+    # spike-push-token signs its own JWT, and its test suite generates a
+    # throwaway keypair to verify the signature without reaching GitHub.
+    pkgs.openssl
     pkgs.qemu
   ];
 

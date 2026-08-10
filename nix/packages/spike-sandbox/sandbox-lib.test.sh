@@ -41,6 +41,11 @@ assert_contains() {
   if [[ "$haystack" == *"$needle"* ]]; then _pass "$name"; else _fail "$name" "*$needle*" "$haystack"; fi
 }
 
+assert_nonzero_exit() {
+  local name="$1" rc="$2"
+  if [[ "$rc" -ne 0 ]]; then _pass "$name"; else _fail "$name" "non-zero exit" "exit 0"; fi
+}
+
 # The wrapper execs the account writer, which in a build is an executable store
 # path. The source in scripts/ is not executable, so it gets a shim rather than
 # a chmod that would only matter to this suite.
@@ -105,6 +110,10 @@ run_sandbox() {
           # Lets the signal case wait for the launch to have happened instead of
           # sleeping and hoping.
           [[ -z ${STUB_LAUNCHED_FILE:-} ]] || : >"$STUB_LAUNCHED_FILE"
+          # The launch is the one call carrying secrets. Recording its stdin and
+          # its arguments is what lets a case assert where they went.
+          [[ -z ${STUB_LAUNCH_STDIN:-} ]] || cat >"$STUB_LAUNCH_STDIN"
+          [[ -z ${STUB_LAUNCH_ARGV:-} ]] || printf '%s\n' "$*" >"$STUB_LAUNCH_ARGV"
           return "${STUB_LAUNCH_RC:-0}"
           ;;
         *spike-runner*) return "${STUB_RUNNER_WRITE_RC:-0}" ;;
@@ -272,21 +281,25 @@ assert_eq "the job it left running has a start time" "false" "$(jq -r '.started_
 out_dir="$(mktemp -d)"
 pidfile="$(mktemp)"
 launched="$(mktemp -u)"
-SANDBOX_TEST_PIDFILE="$pidfile" STUB_LAUNCHED_FILE="$launched" STUB_EXIT_CODE="" \
-  SANDBOX_POLL_INTERVAL=1 SANDBOX_RUN_TIMEOUT=60 \
-  run_sandbox_clean --label acct-signal --out-dir "$out_dir" &
-job=$!
+# Grouped with stderr discarded so bash's "Terminated" job notice does not land
+# in the suite's output. No assertion runs inside, so nothing is hidden by it.
+{
+  SANDBOX_TEST_PIDFILE="$pidfile" STUB_LAUNCHED_FILE="$launched" STUB_EXIT_CODE="" \
+    SANDBOX_POLL_INTERVAL=1 SANDBOX_RUN_TIMEOUT=60 \
+    run_sandbox_clean --label acct-signal --out-dir "$out_dir" &
+  job=$!
 
-# Wait for the launch to have stamped the start time, then kill the subshell
-# holding the trap. Polling rather than sleeping keeps the case honest on a
-# loaded machine.
-for _ in $(seq 1 100); do
-  [[ -e $launched && -s $pidfile ]] && break
-  sleep 0.1
-done
-sleep 1
-kill -TERM "$(cat "$pidfile")" 2>/dev/null || true
-wait "$job" 2>/dev/null || true
+  # Wait for the launch to have stamped the start time, then kill the subshell
+  # holding the trap. Polling rather than sleeping keeps the case honest on a
+  # loaded machine.
+  for _ in $(seq 1 100); do
+    [[ -e $launched && -s $pidfile ]] && break
+    sleep 0.1
+  done
+  sleep 1
+  kill -TERM "$(cat "$pidfile")" || true
+  wait "$job" || true
+} 2>/dev/null
 rm -f "$pidfile" "$launched"
 
 if row="$(row_of "$out_dir")"; then
@@ -355,6 +368,57 @@ STUB_EXIT_CODE=0 STUB_CAPTURE_RC=1 \
 row="$(row_of "$out_dir")" || row=""
 assert_eq "a lost capture does not overwrite how the run ended" "RunFinished" "$(jq -r .ending <<<"$row")"
 assert_contains "and the loss is recorded as the detail" "capture was lost" "$(jq -r .detail <<<"$row")"
+
+# --- How the two secrets reach the guest ------------------------------------
+#
+# A8 is the claim that the push credential inherits A6's property by being
+# delivered the same way. These cases assert the delivery rather than the claim:
+# both secrets go down the launch's stdin, and neither appears in the command
+# the launch is made with.
+
+out_dir="$(mktemp -d)"
+stdin_log="$(mktemp)"
+argv_log="$(mktemp)"
+CLAUDE_CODE_OAUTH_TOKEN="sk-ant-oat-SUBSCRIPTIONSECRET0000000000000000000000" \
+  BARBAROSA_PUSH_TOKEN="ghs_PUSHSECRET" \
+  STUB_LAUNCH_STDIN="$stdin_log" STUB_LAUNCH_ARGV="$argv_log" \
+  STUB_EXIT_CODE=0 run_sandbox_clean --label acct-secrets --out-dir "$out_dir" || true
+
+delivered="$(cat "$stdin_log")"
+launched_with="$(cat "$argv_log")"
+
+assert_eq "the subscription token crosses on stdin" "true" \
+  "$([[ $delivered == *"sk-ant-oat-SUBSCRIPTIONSECRET"* ]] && echo true || echo false)"
+assert_eq "the push token crosses on stdin too" "true" \
+  "$([[ $delivered == *"ghs_PUSHSECRET"* ]] && echo true || echo false)"
+assert_eq "one secret per line, in order" "sk-ant-oat-SUBSCRIPTIONSECRET0000000000000000000000 ghs_PUSHSECRET" \
+  "$(head -2 "$stdin_log" | tr '\n' ' ' | sed 's/ $//')"
+
+assert_eq "the subscription token is not in the launch command" "true" \
+  "$([[ $launched_with != *"SUBSCRIPTIONSECRET"* ]] && echo true || echo false)"
+assert_eq "the push token is not in the launch command either" "true" \
+  "$([[ $launched_with != *"PUSHSECRET"* ]] && echo true || echo false)"
+
+rm -f "$stdin_log" "$argv_log"; rm -rf "$out_dir"
+
+# Without a push token the line is still sent, so the guest's second read cannot
+# swallow something meant for another purpose.
+out_dir="$(mktemp -d)"
+stdin_log="$(mktemp)"
+STUB_LAUNCH_STDIN="$stdin_log" STUB_EXIT_CODE=0 \
+  run_sandbox_clean --label acct-nopush --out-dir "$out_dir" || true
+assert_eq "an absent push token still sends its line" "2" "$(wc -l <"$stdin_log")"
+rm -f "$stdin_log"; rm -rf "$out_dir"
+
+# A newline in either secret would desynchronise the pair on the guest.
+out_dir="$(mktemp -d)"
+rc=0
+BARBAROSA_PUSH_TOKEN="ghs_first
+ghs_second" run_sandbox_clean --label acct-badpush --out-dir "$out_dir" || rc=$?
+assert_nonzero_exit "a multi-line push token is refused" "$rc"
+row="$(row_of "$out_dir")" || row=""
+assert_eq "and the refusal is accounted for" "RunNeverStarted" "$(jq -r .ending <<<"$row")"
+rm -rf "$out_dir"
 
 # --- Summary ----------------------------------------------------------------
 
