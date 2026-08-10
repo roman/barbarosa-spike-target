@@ -1,6 +1,7 @@
 # barbarosa — release one
 
-**Status:** decided 2026-08-08 · see [discovery-notes.md](discovery-notes.md)
+**Status:** decided 2026-08-08 · build order amended 2026-08-09 · see
+[discovery-notes.md](discovery-notes.md)
 
 Release one exists to prove the box holds. Not that the work is good — that
 the machine can be left alone overnight without costing money it should not,
@@ -20,6 +21,9 @@ where the scoped credential refuses a force-push, the ceiling stops the run,
 and nothing useful gets written is a **pass**: the box held, which is what
 was being asked. Read as a release, the same night looks like a failure.
 
+The one thing that cannot be missing is the record. "Nothing useful was
+written" is a result. "Nothing is here" is not.
+
 The name stays "release one" because it is the first thing that ships. What
 it ships is knowledge.
 
@@ -29,10 +33,16 @@ it ships is knowledge.
 happened — and I can tell whether it did any work.*
 
 Success is partial output. A night that produces half a ticket and stops
-cleanly is a win. Failure is any guard breached, or no way to tell the
-difference between "produced nothing" and "produced something".
+cleanly is a win.
 
-Everything not needed for that sentence is cut, and two things were cut
+Three conditions make a night a pass. An account of the night exists, written
+by the harness. Its start falls after the lid closed. No guard was breached.
+
+The first carries the other two. Without the account, "no guard breached" is
+not evidence of anything, because a night where nothing ran breaches nothing
+either. A guard that was never tested did not hold — it was never asked.
+
+Everything not needed for that outcome is cut, and two things were cut
 late: working several tickets in a loop, and spreading them over several
 machines. Both are what makes the system *useful*, and neither is needed to
 find out whether it is *safe*. One ticket on one machine answers the
@@ -75,6 +85,11 @@ target outcome opens with closing the lid, and every document so far names a
 control plane without saying where it runs. If it runs on the laptop, the
 release cannot be run at all, let alone passed.
 
+It is also the only guard on the list that cannot be watched directly. The
+other three announce themselves — a bill, a spent allowance, a repository
+gone. This one is caught by the account of the night carrying a job that
+started after the lid closed, or by there being no such job.
+
 Blast radius is different in kind. There is no putting "my repositories are
 gone" on hold. It is the only failure on the list that cannot be walked back,
 and it is the one that originally motivated answering every permission prompt
@@ -103,13 +118,26 @@ happens: the first task, not an assumption the rest rests on.
 
 1. **Blast radius.** Provisioning keys, scoped. Verified by attempting to
    push somewhere the worker should not reach. Must hold on night one.
-2. **Somewhere to dispatch from.** A home for the dispatcher that is not the
-   laptop. Cheap, needs no credential, and everything after it assumes a
-   night that actually ran.
-3. **Hard ceilings.** Cost cap and token cap that stop the run. Crude is fine.
-4. **It ran at all.** Lid closed, VM up, one ticket read, something produced.
-5. **Minimal account of the night.** Enough to distinguish no output from
-   partial output.
+2. **A minimal account of the night.** When a job started, why it stopped,
+   whether it left commits. Enough to distinguish no output from partial
+   output, and no more.
+3. **Somewhere to dispatch from.** A home for the dispatcher that is not the
+   laptop. Cheap, needs no credential. Proved by an account whose start time
+   falls after the lid closed.
+4. **Hard ceilings.** Cost cap and token cap that stop the run. Crude is fine.
+5. **It ran at all.** Lid closed, VM up, one ticket read, something produced.
+
+The account was written as the closing step, on the reading that its job is to
+present the night's work. That is the wrong job for it in an experiment. It is
+the instrument the other four steps are read with, and nothing below it can be
+assessed without it — least of all the step that asks whether a night happened.
+
+The harness has to write it, for the same reason the wrapper counts commits
+rather than trusting the fetch: the session is the party under review. A11 asks
+whether a ticket's stated outcomes are checkable from outside the session that
+produced the work, and release one does not need that answered. It needs when
+the job started, why it stopped, and how many commits came back — three things
+the harness already knows without asking the session anything.
 
 ## Above and below the line
 

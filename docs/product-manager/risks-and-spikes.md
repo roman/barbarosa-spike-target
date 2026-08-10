@@ -82,9 +82,11 @@ real failure to justify them.
 SPK12 is already running. It needs days to pass rather than work to be done,
 so it costs nothing to leave open and cannot be hurried by starting it again.
 
-SPK13 belongs next to SPK6 rather than after it. It is cheap, it needs no
-credential, and until it reports back every other spike is measuring a night
-that might not have run.
+SPK13 comes early for a different reason than SPK6 does. It is cheap and needs
+no credential, and until it reports back every other spike is measuring a night
+that might not have run. What it cannot come before is the account of the
+night, because the account is what proves the dispatcher outlived the lid. That
+puts it third in release one's build order rather than second.
 
 ## A boundary, not a spike: agent blast radius
 
