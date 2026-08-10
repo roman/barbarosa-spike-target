@@ -208,10 +208,29 @@ rather than hostile.
 
 ## Reproducing it
 
+The target repository and its rulesets were removed once the evidence above was
+captured, so these are the definitions rather than a live thing to go and look
+at. Both were created with `gh api -X POST repos/OWNER/NAME/rulesets`:
+
+```json
+{ "name": "job-branches-are-append-only", "target": "branch", "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["refs/heads/barbarosa/**/*"], "exclude": [] } },
+  "rules": [ { "type": "non_fast_forward" }, { "type": "deletion" } ] }
+
+{ "name": "outside-the-namespace-is-closed", "target": "branch", "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["~ALL"], "exclude": ["refs/heads/barbarosa/**/*"] } },
+  "rules": [ { "type": "creation" }, { "type": "update" },
+             { "type": "deletion" }, { "type": "non_fast_forward" } ] }
+```
+
+No bypass actors on either. That matters: an actor on the bypass list — which
+repository admins are not by default — would have made every refusal above a
+false negative.
+
 The mint is `nix run .#spike-push-token`. Pushing used a credential helper that
 reads the token from the environment, so the token reached neither argv nor
 `.git/config`:
 
 ```
-GH_TOKEN=... git -c 'credential.helper=!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' push ...
+GH_TOKEN=... git -c 'credential.https://github.com.helper=!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' push ...
 ```
