@@ -41,7 +41,7 @@ enough method.
 
 Append a row at every session boundary:
 
-    nix run .#spike-weekly
+    nix run .#spike-weekly -- --out spikes/s1/weekly.jsonl
 
 Rows land in `spikes/s1/weekly.jsonl`, which is committed, and the answer comes
 from differencing them over time. The last row is dated 2026-08-04, so the
@@ -72,3 +72,7 @@ leave open, and starting it again will not hurry it.
 **2026-08-09T07:45:39Z**
 
 Already open. Last row in spikes/s1/weekly.jsonl is dated 2026-08-04; the series has a gap since then.
+
+**2026-08-10T01:12:34Z**
+
+Row appended, closing the gap since 2026-08-04. It also shows differencing is not enough on its own: seven_day fell 52% to 18% while cost_usd_total stayed at $20.641 and the ledger stayed at 18 rows. Nothing was spent in six days, so the window decayed as old usage aged out of the rolling seven days. A pair of rows with no spend between them yields a negative dollars-per-point slope, which is meaningless. Only pairs that straddle ledger activity carry signal, and a stopping rule has to say so. The How-it-runs command was also missing --out; corrected.
