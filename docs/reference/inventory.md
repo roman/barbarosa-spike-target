@@ -69,3 +69,4 @@
 `docs/spikes/tasks/spk6-01.md` — task file: hold a session open while its credentials are audited (spk6-01)
 `docs/handoffs/2026-08-09-2201-blast-radius-settled-and-both-machines-leaving-the-laptop.md` — handoff: RSK1 settled, A8 and A9 closed, both machines moving to DigitalOcean
 `nix/packages/worker-do-image.nix` — provisional: gzipped qcow2 NixOS image for a DigitalOcean worker
+`docs/spikes/spk13-do-worker-boot-proof.md` — SPK13 evidence: the DigitalOcean image boots, runs a session, and holds the credential
