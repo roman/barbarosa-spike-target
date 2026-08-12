@@ -74,7 +74,7 @@ authentication fails.
 EOF
 }
 
-# Every failure that reaches here is part of the night's account, so the reason
+# Every failure that reaches here is part of the run's account, so the reason
 # is kept for the exit handler to write down. The ending is not set here: by the
 # time the capture is being collected the run has already ended for a reason of
 # its own, and overwriting it with "the wrapper died" would lose the answer.
@@ -85,9 +85,9 @@ sandbox_die() {
 }
 
 # The account is armed before anything can fail and written from a trap, because
-# the case it exists to catch is the night that produced no run at all. A row
+# the case it exists to catch is the wrapper that launched no run at all. A row
 # written only on the paths that reached a guest would be missing from exactly
-# the mornings that need it.
+# the runs that need it.
 sandbox_arm_account() {
   ACCOUNT_OUT="$1/account.jsonl"
   ACCOUNT_LABEL="$2"
@@ -112,7 +112,7 @@ sandbox_on_exit() {
   [[ -n ${WORK_BRANCH:-} ]] && args+=(--branch "$WORK_BRANCH")
   [[ -n ${INSTANCE:-} ]] && args+=(--worker "$INSTANCE")
 
-  # A failure to record the night must not also decide its exit status: the
+  # A failure to record the run must not also decide its exit status: the
   # run's own outcome is the one the caller is owed.
   "$SPIKE_ACCOUNT" "${args[@]}" ||
     echo "spike-sandbox: could not write the account row to $ACCOUNT_OUT" >&2
@@ -157,16 +157,16 @@ sandbox_main() {
   [[ -n $max_budget_usd ]] || { sandbox_usage >&2; sandbox_die "--max-budget-usd is required"; }
 
   # Armed here, before the token and the repository are checked, because an
-  # expired token is the likeliest way for an unattended night to produce no
+  # expired token is the likeliest way for an unattended wrapper to produce no
   # run at all — and a check that refuses before the account exists leaves that
-  # night indistinguishable from one nobody scheduled.
+  # run indistinguishable from one nobody scheduled.
   out_dir="$(realpath -m "$out_dir")"
   sandbox_arm_account "$out_dir" "$label"
 
   # Warming builds an image and boots a worker without running anything, so
-  # there is no night to account for. It is cleared here rather than at the end
-  # of the warm path, so a warm that fails partway does not invent a night
-  # nobody intended to run. Arming still happened, because the exit handler also
+  # there is no run to account for. It is cleared here rather than at the end
+  # of the warm path, so a warm that fails partway does not invent a run
+  # nobody intended. Arming still happened, because the exit handler also
   # owns the temporary Lima config.
   if [[ -n $warm ]]; then
     ACCOUNT_ENDING=""
@@ -210,7 +210,7 @@ sandbox_main() {
     # applies as after a launch: if it dies or gives up here, it stopped
     # watching rather than found that nothing ran. ACCOUNT_STARTED_AT stays
     # unset either way — the wrapper that launched the job is the one that knows
-    # when, and guessing here would date the night wrongly.
+    # when, and guessing here would date the run wrongly.
     ACCOUNT_ENDING="WrapperStoppedWatching"
     sandbox_wait_for_spike "$label" || attach_rc=$?
     sandbox_record_ending "$attach_rc"
@@ -423,7 +423,7 @@ sandbox_seed_project() {
 
 # The job runs detached from the connection that starts it, and the wrapper
 # then waits for it over connections it can lose and remake. A job that dies
-# with its SSH session cannot be left running overnight, cannot survive a
+# with its SSH session cannot be left running unattended, cannot survive a
 # laptop lid, and makes every future resume feature a rewrite rather than an
 # addition. Waiting is still the default, so the wrapper's contract is
 # unchanged: it returns when the job is done, carrying the job's status.
@@ -510,7 +510,7 @@ EOF
     " || return $?
 
   # Recorded only once the guest has the job, so a launch that failed leaves
-  # both of these unset and the night is accounted for as one that never
+  # both of these unset and the run is accounted for as one that never
   # started. The host's clock rather than the guest's: spike-run stamps its own
   # start minutes later on a cold worker, and not at all when the guest never
   # gets that far, while "did a job start after the lid closed" is a question
@@ -591,7 +591,7 @@ sandbox_pull_branch() {
   if [[ $rc -ne 0 ]]; then
     echo "warning: could not fetch '$WORK_BRANCH' from the VM" >&2
     # ACCOUNT_COMMITS stays unset, so the account says the branch never came
-    # back rather than that it came back empty. Those are different mornings.
+    # back rather than that it came back empty. Those are different outcomes.
     return
   fi
 

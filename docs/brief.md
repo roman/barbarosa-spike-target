@@ -4,7 +4,7 @@
 
 ## The goal
 
-A system that works your backlog overnight. You hand it a task and a code
+A system that works your backlog unattended. You hand it a task and a code
 repository, it wakes up a throwaway machine, puts an AI coding session on it
 unsupervised, and some time later hands back a finished branch you can review
 like any colleague's work. You are asleep for the middle part.
@@ -24,7 +24,7 @@ It refills on a clock. Adding machines does not add capacity.
 The failure that creates is worse than it first sounds. Run too much at once and
 the allowance empties, and then everything stops — not only the surplus work, but
 the owner's own interactive tools, until the clock comes round. A system that
-occasionally locks you out of your laptop by morning is not an improvement on
+occasionally locks you out of your own laptop is not an improvement on
 doing the work yourself.
 
 So the whole design rests on one question, asked before every job: **is there
@@ -49,8 +49,8 @@ The practical consequence is better than the theory. Every job already carries a
 spending cap, and that cap turns out to limit allowance consumption too. The
 control we needed was in our hands before we understood what it controlled.
 
-**Roughly, a five-hour allowance holds a few dozen ordinary jobs.** Enough for an
-overnight queue. Not enough to be careless.
+**Roughly, a five-hour allowance holds a few dozen ordinary jobs.** Enough for a
+queue of unattended work. Not enough to be careless.
 
 **Running several jobs at once is not penalised**, at the small numbers this
 system will ever use. We expected concurrency to be the constraint. It is not —
@@ -58,7 +58,7 @@ the allowance is the ceiling, and the number of machines is nearly irrelevant.
 
 **Jobs now survive losing their connection.** Previously, closing the laptop
 killed the work in progress. That is fixed, and the system can rejoin a job it
-lost track of, which is what makes unattended overnight work possible at all.
+lost track of, which is what makes unattended work possible at all.
 
 **Our instruments were the least reliable part of the whole exercise.** Two
 examples, because the pattern matters more than either one. The allowance figure

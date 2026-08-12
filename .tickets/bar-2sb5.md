@@ -25,12 +25,12 @@ on your laptop, where the cost is electricity and disk
 ## Problem
 
 Release one puts the worker somewhere that survives the lid closing, which
-means somewhere that bills by the hour. A night is roughly eight unattended
+means somewhere that bills by the hour. A run is roughly eight unattended
 hours, and nobody knows what eight hours of a machine big enough to run
 `claude -p` costs.
 
-The failure mode is quiet. You notice a stalled job the next morning. You
-notice a bill at the end of the month, after several nights have already run it
+The failure mode is quiet. You notice a stalled job when you next look. You
+notice a bill at the end of the month, after several runs have already run it
 up.
 
 ## What is not yet decided

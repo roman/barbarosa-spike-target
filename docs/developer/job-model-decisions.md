@@ -170,7 +170,7 @@ managed, rather than spending real window for nothing.
 for the cache, not a permission boundary. Pre-declaring as a boundary was
 considered and rejected: it makes the worker markedly less capable than the
 laptop it stands in for, and the point of the system is that it feels like the
-same environment running overnight.
+same environment running unattended.
 
 **Writes are constrained by operation instead.** Read anywhere the operator can
 read. No force-push, no deletion, and created branches confined to a namespace
@@ -254,10 +254,10 @@ naming money. The dollars are how we measure. The window is what we spend.
 - Whether an ending of the run ends the job, or only the run.
 - Two endings the board does not carry. `RunNeverStarted` and
   `WrapperStoppedWatching` are in use by
-  [account-of-the-night.md](account-of-the-night.md), which needs them to
-  distinguish a night that produced no run from one that produced nothing. The
-  board models the job rather than the thing running it, so neither has a
-  sticky yet.
+  [account-of-a-run.md](account-of-a-run.md), which needs them to distinguish
+  a wrapper that launched no run from a run that produced nothing. The board
+  models the job rather than the thing running it, so neither has a sticky
+  yet.
 - What a job did when two repositories committed and one did not.
 - That the cached workspace carries state between jobs, which is the
   containment boundary `../product-manager/archive/2026-08-04-risks-and-spikes.md` used to rest on.

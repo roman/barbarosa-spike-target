@@ -43,7 +43,7 @@ the likeliest way for an unattended night to produce nothing at all.
 Every field comes from the host that launched the job. Nothing comes from the
 session, and nothing from the guest's capture either: that is collected inside
 the worker and is absent precisely when the night went worst. The reasoning is
-in `docs/developer/account-of-the-night.md`.
+in `docs/developer/account-of-a-run.md`.
 
 Two ending names are in use that the events board does not carry —
 `RunNeverStarted` and `WrapperStoppedWatching` — and `job-model-decisions.md`

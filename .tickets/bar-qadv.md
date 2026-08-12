@@ -14,7 +14,7 @@ tags: [release-1]
 
 ## Context
 
-Two of the four ways a night goes wrong are a budget running out: money spent
+Two of the four ways a run goes wrong are a budget running out: money spent
 on machines, and allowance drawn from the subscription. They are the same
 problem wearing two hats, and only the first one you can solve by paying more.
 
@@ -30,7 +30,7 @@ person watching is the only thing holding both budgets today, and release one
 takes that person away.
 
 Crude is the requirement, not a compromise. The experiment asks whether a
-ceiling stops a night, not whether it stops one gracefully. A run killed
+ceiling stops a run, not whether it stops one gracefully. A run killed
 mid-sentence with its work lost is a pass.
 
 ## What is not yet decided
@@ -45,7 +45,7 @@ An assistant wrote the check below. You have not agreed to it.
 
 - A run that reaches the cost ceiling stops. A run that reaches the allowance
   ceiling stops.
-- The account of the night (bar-bwby) records the stop, so the morning tells a
+- The account of a run (bar-bwby) records the stop, so a reader tells a
   ceiling apart from a crash without opening the transcript.
 - A run that stays under both ceilings finishes untouched.
 

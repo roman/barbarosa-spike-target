@@ -2,8 +2,8 @@
 #
 # spike-account — what happened while nobody was watching.
 #
-# A night that never started and a night that ran and was stopped safely look
-# the same in the morning: no damage, no bill, no work. Without a record the
+# A run that never started and a run that happened and was stopped safely leave
+# the same evidence behind: no damage, no bill, no work. Without a record the
 # experiment reports a pass it never earned, so this file is the instrument
 # rather than the summary. Whether a guard stopped a run, whether a run happened
 # at all, whether the dispatcher outlived the lid — all three are read here.
@@ -11,7 +11,7 @@
 # Every field comes from the layer that launched the job, never from the session
 # it launched. The session is the party under review. That is also why this is
 # separate from the ledger: a ledger row is collected from inside the guest and
-# is missing exactly when the night went worst, while a row here can be written
+# is missing exactly when the run went worst, while a row here can be written
 # by a host that never reached the guest at all.
 #
 # The endings are deliberately coarse. The host sees an exit code, not a reason,
@@ -22,7 +22,7 @@
 set -euo pipefail
 
 # RunFinished and RunCrashed are the board's names for two of the four endings
-# of a Run. The other two — a night that never got as far as a run, and a
+# of a Run. The other two — a wrapper that never launched one, and a
 # wrapper that stopped watching one still in flight — have no sticky on the
 # board, because the board models the job rather than the thing running it.
 # Writing no row for those cases would erase the distinction this file exists
@@ -79,7 +79,7 @@ detail=""
 
 while [[ $# -gt 0 ]]; do
   # A missing value would otherwise make `shift 2` fail, and errexit would end
-  # the run with no message at all — which for a recorder means the night goes
+  # the run with no message at all — which for a recorder means the run goes
   # unrecorded because of a typo.
   case "$1" in
     --*) [[ $# -ge 2 || $1 == --help ]] || die "$1 needs a value" ;;
@@ -103,7 +103,7 @@ done
 
 # One line per run, in the order they were written. The ending leads because it
 # is the question being asked; what came back follows because it is the one
-# that decides whether the morning has anything to read.
+# that decides whether there is anything to read afterwards.
 if [[ -n $read_from ]]; then
   [[ -f $read_from ]] || die "account not found: $read_from"
   jq -r '

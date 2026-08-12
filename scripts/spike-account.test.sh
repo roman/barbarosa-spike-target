@@ -56,15 +56,15 @@ assert_eq "commits recorded" "3" "$(jq -r .commits <<<"$row")"
 assert_eq "branch recorded" "spike/s1-01" "$(jq -r .branch <<<"$row")"
 assert_eq "worker recorded" "barbarosa-worker-s1-01" "$(jq -r .worker <<<"$row")"
 
-# The wrapper stamps the ending itself, so the morning can tell a run that
-# stopped at midnight from one that stopped at dawn.
+# The wrapper stamps the ending itself, so a reader can tell a run that stopped
+# early from one that stopped much later.
 assert_eq "end time is stamped" "true" \
   "$(jq -r '.ended_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")' <<<"$row")"
 
 # --- A run that produced nothing -------------------------------------------
 #
-# The case the account exists for. It must be distinguishable from a night that
-# never started, and both must be distinguishable from a night that worked.
+# The case the account exists for. It must be distinguishable from a run that
+# never started, and both must be distinguishable from a run that worked.
 
 out="$(new_out)"
 "${ACCOUNT[@]}" --out "$out" --label s1-02 --ending RunFinished \
@@ -73,13 +73,13 @@ row="$(tail -1 "$out")"
 assert_eq "a run that committed nothing still gets a row" "RunFinished" "$(jq -r .ending <<<"$row")"
 assert_eq "zero commits is recorded as zero, not as absent" "0" "$(jq -r .commits <<<"$row")"
 
-# --- A night that never started --------------------------------------------
+# --- A run that never started ----------------------------------------------
 
 out="$(new_out)"
 "${ACCOUNT[@]}" --out "$out" --label s1-03 --ending RunNeverStarted \
   --detail "worker VM did not boot" 2>/dev/null
 row="$(tail -1 "$out")"
-assert_eq "a night that never started gets a row" "RunNeverStarted" "$(jq -r .ending <<<"$row")"
+assert_eq "a run that never started gets a row" "RunNeverStarted" "$(jq -r .ending <<<"$row")"
 assert_eq "unknown commit count is null, not zero" "null" "$(jq -r .commits <<<"$row")"
 assert_eq "unknown exit code is null" "null" "$(jq -r .exit_code <<<"$row")"
 assert_eq "detail recorded" "worker VM did not boot" "$(jq -r .detail <<<"$row")"
@@ -179,7 +179,7 @@ assert_eq "and every one of them parses" "20" "$(jq -s 'length' "$out" 2>/dev/nu
 
 # --- Reading it back --------------------------------------------------------
 #
-# The morning has to be one command. Answering "did anything run, and did it
+# Reading it back has to be one command. Answering "did anything run, and did it
 # leave anything" must not need jq, a transcript, or the ledger.
 
 out="$(new_out)"

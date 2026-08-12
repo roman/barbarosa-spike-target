@@ -151,11 +151,11 @@ row_of() {
   tail -1 "$dir/account.jsonl"
 }
 
-# --- A night that never started --------------------------------------------
+# --- A run that never started ----------------------------------------------
 #
 # The preflight refuses before any VM is built, so nothing here touches Lima.
-# What matters is that refusing still produces a row: the morning has to be able
-# to tell this from a night that ran and did nothing.
+# What matters is that refusing still produces a row: a reader has to be able
+# to tell this from a run that happened and did nothing.
 
 out_dir="$(mktemp -d)"
 rc=0
@@ -167,7 +167,7 @@ assert_eq "a refused run still exits non-zero" "2" "$rc"
 account="$out_dir/account.jsonl"
 
 if [[ -f $account ]]; then
-  _pass "a night that never started leaves an account row"
+  _pass "a run that never started leaves an account row"
   row="$(tail -1 "$account")"
   assert_eq "the ending says no run happened" "RunNeverStarted" "$(jq -r .ending <<<"$row")"
   assert_eq "the label is recorded" "acct-test-01" "$(jq -r .label <<<"$row")"
@@ -176,7 +176,7 @@ if [[ -f $account ]]; then
   assert_contains "the reason is carried" "task file not found" "$(jq -r .detail <<<"$row")"
   assert_contains "the branch it would have used is named" "spike/acct-test-01" "$(jq -r .branch <<<"$row")"
 else
-  _fail "a night that never started leaves an account row" "$account exists" "missing"
+  _fail "a run that never started leaves an account row" "$account exists" "missing"
 fi
 rm -rf "$out_dir"
 
@@ -201,9 +201,9 @@ else
 fi
 rm -rf "$out_dir"
 
-# --- A token that expired overnight ----------------------------------------
+# --- A token that expired before the run ------------------------------------
 #
-# The likeliest way for an unattended night to produce no run at all, and the
+# The likeliest way for an unattended wrapper to produce no run at all, and the
 # reason the account is armed before the token is checked rather than after.
 
 out_dir="$(mktemp -d)"
@@ -314,7 +314,7 @@ else
 fi
 rm -rf "$out_dir"
 
-# --- Warming is not a night -------------------------------------------------
+# --- Warming is not a run ---------------------------------------------------
 
 out_dir="$(mktemp -d)"
 run_sandbox_clean --label acct-warm --out-dir "$out_dir" --warm || true

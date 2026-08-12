@@ -10,7 +10,7 @@ it.
 
 That last property is why the app won over the alternatives. A deploy key and a
 fine-grained token both work, and both stay valid until somebody deletes them.
-An overnight system that depends on remembering to revoke a credential will
+An unattended system that depends on remembering to revoke a credential will
 eventually forget. The app was also the cheaper option in the end: its token is
 a single-line string, so the delivery path and the audit that already carry the
 subscription token (`worker-vm.md`) carry this one unchanged, where an SSH

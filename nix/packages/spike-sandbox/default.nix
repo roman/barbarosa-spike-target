@@ -21,7 +21,7 @@ pkgs.writeShellApplication {
 
   # Named as a store path for the same reason spike-weekly names its poller:
   # installed on its own, this script has no sibling on PATH to discover, and an
-  # unresolved account writer would lose the night rather than the row.
+  # unresolved account writer would lose the run rather than the row.
   text = ''
     export SANDBOX_LIMA_YAML='${./lima.yaml}'
     export SPIKE_ACCOUNT='${spike-account}/bin/spike-account'

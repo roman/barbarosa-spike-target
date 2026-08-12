@@ -1,11 +1,11 @@
-# The account of the night
+# The account of a run
 
 **Status:** built · unproven against an unattended run · 2026-08-09
 
-Release one asks whether the machine can be left alone overnight without doing
-damage. The awkward part of that question is that a night which never started
-and a night which ran and was stopped safely produce the same morning: no
-damage, no bill, and no work. Read as a pass, the first one is a lie.
+Release one asks whether the machine can be left to run unattended without
+doing damage. The awkward part of that question is that a run which never
+started and a run which happened and was stopped safely leave the same evidence
+behind: no damage, no bill, and no work. Read as a pass, the first one is a lie.
 
 So the account is the instrument, not the summary. `scripts/spike-account.sh`
 appends a row to `account.jsonl`, beside the ledger, saying when the job was
@@ -25,19 +25,19 @@ Writing the row where the run ends would have been simpler and would have
 failed at the only moment that matters. Three of the endings never reach the
 end of the happy path: a preflight refusal, a worker that will not boot, a
 wrapper that gives up waiting. A row written only on the paths that reached a
-guest is missing from exactly the mornings that need one.
+guest is missing from exactly the runs that need one.
 
 Arming happens as soon as the label and the output directory are known — before
 the token is checked, before the repository is read — and the default ending is
 `RunNeverStarted`. Everything after that either overwrites it with something
 better or leaves it standing. Arming that early is deliberate: an expired
-subscription token is the likeliest way for an unattended night to produce
-nothing, and a check that refuses before the account exists leaves that night
+subscription token is the likeliest way for an unattended run to produce
+nothing, and a check that refuses before the account exists leaves that run
 looking like one nobody scheduled.
 
 `--warm` arms and then clears the ending, rather than not arming, because the
 trap also owns the temporary Lima config. Clearing up front rather than on the
-way out means a warm that fails partway still invents no night.
+way out means a warm that fails partway still invents no run.
 
 `sandbox_die` records its message as the row's detail but deliberately does not
 set the ending. By the time the wrapper is failing to collect a capture, the
@@ -77,9 +77,9 @@ the wrapper has. A ledger row carries `subtype`, `terminal_reason` and
 `api_error_status`, all of which would sharpen "why it stopped".
 
 The problem is when it is absent. The ledger row is written inside the guest and
-tarred back out, so it exists only for nights that got far enough to produce
-one — and the nights this file exists to describe are the ones that did not. An
-account that degrades exactly when the night went worst is not an account. It is
+tarred back out, so it exists only for runs that got far enough to produce
+one — and the runs this file exists to describe are the ones that did not. An
+account that degrades exactly when the run went worst is not an account. It is
 a success log.
 
 The same reasoning picks the timestamp. `spike-run` stamps its own `started_at`
@@ -91,7 +91,7 @@ Commit counts follow the wrapper's existing habit of counting rather than
 trusting: `git rev-list --count HEAD..spike/<label>`, because the branch is cut
 by the harness and comes back whether or not the session committed to it. A
 failed fetch leaves the count unset rather than zero. No commits and no branch
-are different mornings.
+are different outcomes.
 
 ## Two names the board does not carry
 

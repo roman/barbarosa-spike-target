@@ -26,9 +26,9 @@ Assumptions are how a risk is currently held shut.
 | ID | Risk | Recoverable | Held shut by |
 |----|------|-------------|--------------|
 | RSK1 | Repositories destroyed through push privileges going wrong | **No** | Settled by SPK6, and standing on a ruleset per target repository |
-| RSK2 | Cloud spend runs away overnight | Yes, once | A15 · SPK11 |
+| RSK2 | Cloud spend runs away during an unattended run | Yes, once | A15 · SPK11 |
 | RSK3 | The weekly allowance burned with nothing to show for it | Yes, once | A16 · SPK12 |
-| RSK4 | The night never runs, because whatever dispatches the work stopped when the laptop did | Yes, but the night is gone | A17 · SPK13 |
+| RSK4 | The run never happens, because whatever dispatches the work stopped when the laptop did | Yes, but the run is gone | A17 · SPK13 |
 
 RSK1 is settled. SPK6 answered both A8 and A9 on 2026-08-09, and the evidence
 is in [spk6-push-credential.md](../spikes/spk6-push-credential.md).
@@ -56,7 +56,7 @@ solved by paying more.
 
 RSK4 costs nothing and fails the release anyway. Release one is written
 around closing the lid, so a dispatcher that closes with it produces a
-morning where nothing happened and nothing broke. That reads as a pass
+result where nothing happened and nothing broke. That reads as a pass
 against every guard and a failure against the outcome.
 
 ## The unknowns, ranked worst-first
@@ -66,21 +66,21 @@ are the only entries whose failure cannot be walked back.
 
 | ID | Assumption | Why it matters | If it's wrong | Spike |
 |----|-----------|----------------|---------------|-------|
-| A10 | A socrates spec carries enough for an unattended agent to steer — assess the options an engineer would assess, pick one, and execute | The spec does three jobs at once; steering is the one never exercised without a human present | Nights end early and often on "human decision needed", or worse, end on decisions made badly with nobody watching | SPK7 |
-| A11 | The outcomes listed against a ticket are checkable from outside the session that produced the work | It is the only morning evidence not authored by the party under review | The morning report is narrative, the diff comes back, and the review cost that motivated barbarosa returns with it | SPK8 |
+| A10 | A socrates spec carries enough for an unattended agent to steer — assess the options an engineer would assess, pick one, and execute | The spec does three jobs at once; steering is the one never exercised without a human present | Runs end early and often on "human decision needed", or worse, end on decisions made badly with nobody watching | SPK7 |
+| A11 | The outcomes listed against a ticket are checkable from outside the session that produced the work | It is the only evidence after a run not authored by the party under review | The report is narrative, the diff comes back, and the review cost that motivated barbarosa returns with it | SPK8 |
 | A12 | Unsupervised output is close enough to supervised output to be worth reviewing at all | The premise of the whole system. Supervised runs with socrates have been useful; the unsupervised half is untested | barbarosa is a supervised tool with extra steps | SPK8 |
 | A13 | A pooled worker that keeps cached clones between jobs does not leak state into the next run | Workers stopped being disposable when they started being pooled. Clean trees are now clean by construction, not by cleaning | One run's leftovers change another run's result, and the failure is invisible until it is not | SPK9 |
-| A14 | A run stopped at a cost or allowance ceiling can resume without losing the work already done | Two of the three catastrophic outcomes are budget exhaustion, and holding beats aborting only if the hold is cheap | Exhausting the budget means losing the night's work, so the ceiling has to be set pessimistically and most of the allowance goes unused | SPK10 |
-| A15 | Cloud spend on worker VMs can be capped so that a night cannot run away | `--max-budget-usd` bounds what a run draws from the subscription. It says nothing about what the machines underneath it cost, and nothing has ever measured that | The overnight failure mode is a bill rather than a stalled job, and it is discovered at the end of the month | SPK11 |
+| A14 | A run stopped at a cost or allowance ceiling can resume without losing the work already done | Two of the three catastrophic outcomes are budget exhaustion, and holding beats aborting only if the hold is cheap | Exhausting the budget means losing the run's work, so the ceiling has to be set pessimistically and most of the allowance goes unused | SPK10 |
+| A15 | Cloud spend on worker VMs can be capped so that no run can spend without bound | `--max-budget-usd` bounds what a run draws from the subscription. It says nothing about what the machines underneath it cost, and nothing has ever measured that | The unattended failure mode is a bill rather than a stalled job, and it is discovered at the end of the month | SPK11 |
 | A16 | The weekly allowance can be sized well enough to set a ceiling against it | The seven-day window is the limit this account actually hits. It is still unsized, because no single job moves it more than its own precision | A ceiling against the weekly window is guesswork, and passing every five-hour check can still exhaust the week — which locks the account for days | SPK12 |
-| A17 | Whatever dispatches jobs can run somewhere that survives the laptop closing | Every document names a control plane and none of them says where it runs. The target outcome of release one begins with closing the lid | The dispatcher lives in the session or on the laptop, so the night ends when the operator goes to bed and the whole release proves nothing | SPK13 |
+| A17 | Whatever dispatches jobs can run somewhere that survives the laptop closing | Every document names a control plane and none of them says where it runs. The target outcome of release one begins with closing the lid | The dispatcher lives in the session or on the laptop, so the run ends when the operator goes to bed and the whole release proves nothing | SPK13 |
 
 ## The spikes
 
 | ID | Settles | Shape |
 |----|---------|-------|
 | SPK7 | A10 | Run one real ticket from an existing socrates spec unattended, and count how many times it stops for a human and what it decided when it did not |
-| SPK8 | A11, A12 | One overnight run against trancada; check the ticket's stated outcomes from outside the session, then judge the output against what a supervised run produced for comparable work |
+| SPK8 | A11, A12 | One unattended run against trancada; check the ticket's stated outcomes from outside the session, then judge the output against what a supervised run produced for comparable work |
 | SPK9 | A13 | Two runs back to back on one pooled worker, second run assuming a clean tree |
 | SPK10 | A14 | Stop a run at a synthetic ceiling mid-ticket and resume it |
 | SPK11 | A15 · RSK2 | Run a worker for a measured hour, price it against the provider's own billing, then set a cap and confirm a run past it is stopped rather than billed |
@@ -96,9 +96,9 @@ SPK12 is already running. It needs days to pass rather than work to be done,
 so it costs nothing to leave open and cannot be hurried by starting it again.
 
 SPK13 comes early for a different reason than SPK6 does. It is cheap and needs
-no credential, and until it reports back every other spike is measuring a night
-that might not have run. What it cannot come before is the account of the
-night, because the account is what proves the dispatcher outlived the lid. That
+no credential, and until it reports back every other spike is measuring a run
+that might not have happened. What it cannot come before is the account of a
+run, because the account is what proves the dispatcher outlived the lid. That
 puts it third in release one's build order rather than second.
 
 ## A boundary, not a spike: agent blast radius

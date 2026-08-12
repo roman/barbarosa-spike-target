@@ -137,7 +137,7 @@ Zero in argv, zero on disk across `/home`, `/root`, `/tmp`, `/var/tmp` and
 delivered through, which A6 already recorded as the accepted exposure.
 
 The run itself finished in 80 seconds with exit code 0 and one commit, and the
-account of the night recorded it as `RunFinished`.
+account of the run recorded it as `RunFinished`.
 
 ### The gap that audit alone would have left
 

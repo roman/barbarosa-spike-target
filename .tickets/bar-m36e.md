@@ -13,7 +13,7 @@ tags: [release-1]
 
 ## Context
 
-barbarosa is meant to work overnight while nobody watches. Nobody has tried it.
+barbarosa is meant to work unattended while nobody watches. Nobody has tried it.
 Every run so far had you answering permission prompts.
 
 Release one is an experiment, not a release. Patton separates two things that
@@ -23,7 +23,7 @@ smallest thing that proves or disproves an assumption. This is the second kind.
 
 ## Problem
 
-Four things can ruin an unattended night: push rights going wrong and taking a
+Four things can ruin an unattended run: push rights going wrong and taking a
 repository with them, a cloud bill that runs away, a week of allowance burnt for
 nothing, and a dispatcher that stops when the laptop does. Only the first cannot
 be undone.
@@ -36,16 +36,16 @@ puts the unrecoverable failure last, so the machinery goes first.
 ## What this changes about done
 
 Work quality is out of scope. You may well throw away everything the first
-night writes. A night where the scoped credential refuses a force-push, the
-ceiling stops the run, and nothing useful gets written is a pass. Whether the
-box holds is the question you are asking. Read as a release, that same night
+run writes. A run where the scoped credential refuses a force-push, the
+ceiling stops it, and nothing useful gets written is a pass. Whether the
+box holds is the question you are asking. Read as a release, that same run
 looks like a failure.
 
 ## Definition of done
 
-- One night runs with the lid closed, and no guard is breached.
-- The morning tells the difference between "produced nothing" and "produced
-  something".
+- One run happens with the lid closed, and no guard is breached.
+- Afterwards you can tell the difference between "produced nothing" and
+  "produced something".
 - A8, A9, A15, A16 and A17 all have answers in the register.
 
 ## Where this comes from

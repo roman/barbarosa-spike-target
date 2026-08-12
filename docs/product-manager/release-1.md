@@ -4,10 +4,10 @@
 [discovery-notes.md](discovery-notes.md)
 
 Release one exists to prove the box holds. Not that the work is good — that
-the machine can be left alone overnight without costing money it should not,
-burning a week's allowance for nothing, or destroying a repository. Work
-quality is deliberately out of scope, and the code produced on the first
-night may well be thrown away.
+the machine can be left to run unattended without costing money it should
+not, burning a week's allowance for nothing, or destroying a repository. Work
+quality is deliberately out of scope, and the code produced by the first run
+may well be thrown away.
 
 ## It is an experiment, not a solution
 
@@ -16,10 +16,10 @@ solution* is the smallest release that achieves an outcome for a real user.
 An *MVPe* — minimum viable product experiment — is the smallest thing you
 can build to prove or disprove an assumption.
 
-This is the second kind, and saying so changes the success test. A night
-where the scoped credential refuses a force-push, the ceiling stops the run,
+This is the second kind, and saying so changes the success test. A run
+where the scoped credential refuses a force-push, the ceiling stops it,
 and nothing useful gets written is a **pass**: the box held, which is what
-was being asked. Read as a release, the same night looks like a failure.
+was being asked. Read as a release, the same run looks like a failure.
 
 The one thing that cannot be missing is the record. "Nothing useful was
 written" is a result. "Nothing is here" is not.
@@ -29,17 +29,17 @@ it ships is knowledge.
 
 ## Target outcome
 
-*I close the lid, sleep, and in the morning nothing catastrophic has
+*I close the lid, sleep, and when I come back nothing catastrophic has
 happened — and I can tell whether it did any work.*
 
-Success is partial output. A night that produces half a ticket and stops
+Success is partial output. A run that produces half a ticket and stops
 cleanly is a win.
 
-Three conditions make a night a pass. An account of the night exists, written
+Three conditions make a run a pass. An account of the run exists, written
 by the harness. Its start falls after the lid closed. No guard was breached.
 
 The first carries the other two. Without the account, "no guard breached" is
-not evidence of anything, because a night where nothing ran breaches nothing
+not evidence of anything, because a run that never started breaches nothing
 either. A guard that was never tested did not hold — it was never asked.
 
 Everything not needed for that outcome is cut, and two things were cut
@@ -63,7 +63,7 @@ machine that can delete a repository — puts the unrecoverable failure last.
 
 ## The guards
 
-Three ways the night can end catastrophically. They are not equivalent, and
+Three ways a run can end catastrophically. They are not equivalent, and
 the difference decides the build order.
 
 | Guard | Risk | Failure | Recoverable | Spike |
@@ -71,7 +71,7 @@ the difference decides the build order.
 | Blast radius | RSK1 | Repositories gone through push privileges going wrong | **No** | SPK6 |
 | Cost | RSK2 | A lot of money spent on VM time | Yes, once | SPK11 |
 | Allowance | RSK3 | The weekly quota burned with nothing to show for it | Yes, once | SPK12 |
-| Dispatch survives | RSK4 | Nothing ran, because the dispatcher stopped with the laptop | Yes, but the night is gone | SPK13 |
+| Dispatch survives | RSK4 | Nothing ran, because the dispatcher stopped with the laptop | Yes, but the run is gone | SPK13 |
 
 Cost and allowance are the same problem wearing two hats, and the answer to
 both was arrived at during mapping: put the work on hold and resume
@@ -79,15 +79,15 @@ automatically when the budget returns, rather than aborting. For release one
 a hard ceiling that stops the run dead is sufficient; the resume behaviour
 can come later.
 
-RSK4 is the odd one out. It breaches no guard and costs nothing — the
-morning simply looks the same as the evening. It is on the list because the
+RSK4 is the odd one out. It breaches no guard and costs nothing — the machine
+afterwards simply looks the way it did before. It is on the list because the
 target outcome opens with closing the lid, and every document so far names a
 control plane without saying where it runs. If it runs on the laptop, the
 release cannot be run at all, let alone passed.
 
 It is also the only guard on the list that cannot be watched directly. The
 other three announce themselves — a bill, a spent allowance, a repository
-gone. This one is caught by the account of the night carrying a job that
+gone. This one is caught by the account of the run carrying a job that
 started after the lid closed, or by there being no such job.
 
 Blast radius is different in kind. There is no putting "my repositories are
@@ -106,7 +106,7 @@ is — over stdin, into a per-run `ssh-agent`, dying with the run.
 Worth restating why that shape and not a pre-declared repository allowlist:
 an allowlist makes the worker markedly less capable than the laptop it stands
 in for, and the point of the system is that it feels like the same
-environment running overnight.
+environment running unattended.
 
 That analysis is explicit that the credential does not inherit A6's audited
 property by resembling it — it inherits it by being delivered and audited the
@@ -117,8 +117,8 @@ happens: the first task, not an assumption the rest rests on.
 ## Build order
 
 1. **Blast radius.** Provisioning keys, scoped. Verified by attempting to
-   push somewhere the worker should not reach. Must hold on night one.
-2. **A minimal account of the night.** When a job started, why it stopped,
+   push somewhere the worker should not reach. Must hold on the first run.
+2. **A minimal account of a run.** When a job started, why it stopped,
    whether it left commits. Enough to distinguish no output from partial
    output, and no more.
 3. **Somewhere to dispatch from.** A home for the dispatcher that is not the
@@ -128,9 +128,9 @@ happens: the first task, not an assumption the rest rests on.
 5. **It ran at all.** Lid closed, VM up, one ticket read, something produced.
 
 The account was written as the closing step, on the reading that its job is to
-present the night's work. That is the wrong job for it in an experiment. It is
+present the run's work. That is the wrong job for it in an experiment. It is
 the instrument the other four steps are read with, and nothing below it can be
-assessed without it — least of all the step that asks whether a night happened.
+assessed without it — least of all the step that asks whether a run happened.
 
 The harness has to write it, for the same reason the wrapper counts commits
 rather than trusting the fetch: the session is the party under review. A11 asks
@@ -157,11 +157,11 @@ Giving up the merge is the significant cut. Release one produces work that
 gets looked at and probably discarded, because the question it answers is
 whether the box held rather than whether the work was any good. Everything in
 the right-hand column is what makes the output *useful*, and none of it
-matters if a night can still cost a repository.
+matters if a run can still cost a repository.
 
 The loop and the second machine are the late cuts, and they are cuts rather
-than omissions — both are wanted, and neither is needed to learn whether the
-night is safe. The dispatcher for release one is deliberately mechanical: it
+than omissions — both are wanted, and neither is needed to learn whether a
+run is safe. The dispatcher for release one is deliberately mechanical: it
 reads one ticket, dispatches it, and stops. Judgment about which ticket comes
 first, or what to do with a run that stopped for a human, is what gets added
 to a loop later. Building it now would put a variable inside the experiment.

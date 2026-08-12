@@ -18,7 +18,7 @@ it in conversation: a branch per feature that jobs append to, with the ticket
 tracker's dependency graph deciding which jobs group together. The review unit
 is the feature, not the job.
 
-You rejected a branch per job, because an overnight run of twenty tickets would
+You rejected a branch per job, because an unattended run of twenty tickets would
 produce twenty pull requests.
 
 ## Problem
@@ -28,7 +28,7 @@ definitions, and not in the decision record. A conclusion that lives only in a
 conversation gets re-litigated, and whoever builds it builds the version they
 remember.
 
-It also has teeth soon. Whatever release one produces on its first night lands
+It also has teeth soon. Whatever release one produces on its first run lands
 on a branch, and nothing says which one.
 
 ## Definition of done

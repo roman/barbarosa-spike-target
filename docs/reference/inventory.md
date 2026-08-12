@@ -58,7 +58,7 @@
 `scripts/spike-account.test.sh` — test suite for spike-account.sh
 `nix/packages/spike-account/default.nix` — Nix package for spike-account.sh
 `nix/packages/spike-sandbox/sandbox-lib.test.sh` — test suite for the sandbox wrapper's account rows
-`docs/developer/account-of-the-night.md` — why the night's account is written from host facts alone
+`docs/developer/account-of-a-run.md` — why a run's account is written from host facts alone
 `scripts/spike-push-token.sh` — mints a short-lived, repository-scoped GitHub push token
 `scripts/spike-push-token.test.sh` — test suite for spike-push-token.sh
 `nix/packages/spike-push-token/default.nix` — Nix package for spike-push-token.sh

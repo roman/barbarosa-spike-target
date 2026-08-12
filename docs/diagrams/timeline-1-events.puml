@@ -11,7 +11,7 @@
 '
 ' A Job is what the operator asked for, and holds the identity they keep.
 ' It also carries where it came from. A session submission is interactive
-' and cannot be made to wait. A backlog submission is the overnight case
+' and cannot be made to wait. A backlog submission is the unattended case
 ' and waiting is what it is for.
 ' A Workspace is the set of repositories a session is pointed at.
 ' A Run is one `claude -p` invocation, and holds the prompt it was given.
@@ -93,7 +93,7 @@ JobSubmitted -- JobRejected_Input
 ' from. A Job submitted from a session is rejected: a person is waiting,
 ' and a suspended job becomes something to chase. A Job drawn from the
 ' backlog is deferred, because nobody is watching and the window
-' refilling overnight is the entire point.
+' refilling later is the entire point.
 '
 ' Either way the claimed worker goes back to the pool rather than idling
 ' against a clock.

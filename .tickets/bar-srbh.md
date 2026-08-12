@@ -14,7 +14,7 @@ tags: [release-1]
 
 ## Context
 
-This is the night the experiment is about. Everything before it builds a piece
+This is the run the experiment is about. Everything before it builds a piece
 of the box. This is where you shut the box with something inside it.
 
 The interaction is one sentence long. You ask a Claude session to work a spec,
@@ -24,12 +24,12 @@ a single worker. Then the lid closes.
 ## Problem
 
 By the time this ticket starts, each guard has held on its own. None of them
-has held overnight, together, with nobody watching. A credential that survives
-a test and a ceiling that fires on demand are not the same as a night that ran
+has held unattended, together, with nobody watching. A credential that survives
+a test and a ceiling that fires on demand are not the same as a run that went
 unsupervised and came back intact.
 
-In the morning something has been produced, or nothing has, and either is a
-result. A night nobody can read is not.
+Afterwards something has been produced, or nothing has, and either is a
+result. A run nobody can read is not.
 
 ## Deliberately not in scope
 
@@ -45,7 +45,7 @@ dispatch it, stop.
 ## What is not yet decided
 
 Which ticket, and from which spec. You name socrates elsewhere, but nothing
-says which piece of work feeds the first night. Pick something too large and
+says which piece of work feeds the first run. Pick something too large and
 the result hides behind an unfinished job.
 
 An assistant wrote the check below. You have not agreed to it.
@@ -55,7 +55,7 @@ An assistant wrote the check below. You have not agreed to it.
 - With the laptop shut, one ticket is read and run on a worker, and the run
   leaves a branch behind.
 - No guard is breached during the run.
-- The account of the night (bar-bwby) says which of those two things happened,
+- The account of a run (bar-bwby) says which of those two things happened,
   without you opening the transcript.
 
 ## Where this comes from
@@ -67,4 +67,4 @@ An assistant wrote the check below. You have not agreed to it.
 
 **2026-08-09T18:33:57Z**
 
-Build order renumbered: this is now step 5, and the account of the night (bar-bwby) is step 2. Reaching this ticket implies the account already exists.
+Build order renumbered: this is now step 5, and the account of a run (bar-bwby) is step 2. Reaching this ticket implies the account already exists.

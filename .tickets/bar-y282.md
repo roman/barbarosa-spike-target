@@ -10,7 +10,7 @@ assignee: Roman Gonzalez
 parent: bar-m36e
 tags: [spike, release-1, rsk4]
 ---
-# SPK13: Run a night on machines that are not the laptop
+# SPK13: Run a job on machines that are not the laptop
 
 ## Context
 
@@ -21,20 +21,20 @@ No document said what machine it runs on. The ticket was opened to pick one,
 and it asked only about the dispatcher.
 
 That was too narrow. A worker is a Lima VM on the laptop, so it sleeps when the
-lid does. Moving the dispatcher alone would have left the night dying exactly
+lid does. Moving the dispatcher alone would have left the run dying exactly
 as before, for a different reason.
 
 ## Problem
 
 If the dispatcher runs on the laptop, it dies when the lid closes and no job
-runs. The morning then shows no damage, no bill, and no work.
+runs. Afterwards there is no damage, no bill, and no work.
 
-That is the same morning a good night produces — one where the job ran and a
+That is the same result a good run produces — one where the job ran and a
 safety limit stopped it before it did anything expensive. A broken setup and a
 working one leave the same evidence, so the broken one reads as a pass. A guard
 that was never tested did not hold; it was never asked.
 
-Every other spike sits on top of this one, because each is measuring a night
+Every other spike sits on top of this one, because each is measuring a run
 that may never have happened.
 
 ## Decided
@@ -94,4 +94,4 @@ the decision asked for.
 
 **2026-08-10T04:43:38Z**
 
-Decided 2026-08-09: both the dispatcher and the worker move to a DigitalOcean VM. The reasoning is that a local VM has now been tested as far as it can be, and provisioning the machine is itself part of the workflow under test. This widens the ticket: it is no longer only 'where does the dispatcher live' but 'what has to stay awake for a night to happen', and the answer is that nothing on the laptop does. Consequence for the guest image: nix/modules/nixos/worker.nix imports ${inputs.nixos-lima}/lima.nix, which is Lima-specific and cannot travel. What does travel is the rest of that module, which is the package list and the nix settings. nixos-generators has a DigitalOcean format, so the change is likely a format swap plus dropping the lima import rather than a rewrite. Also changes the threat model rather than keeping it: lima.yaml's containment (nothing mounted, no port forwarding, no host DNS) existed to protect the laptop from the guest. A droplet has no laptop to protect, and gains a public address, an SSH surface and a bill.
+Decided 2026-08-09: both the dispatcher and the worker move to a DigitalOcean VM. The reasoning is that a local VM has now been tested as far as it can be, and provisioning the machine is itself part of the workflow under test. This widens the ticket: it is no longer only 'where does the dispatcher live' but 'what has to stay awake for a run to happen', and the answer is that nothing on the laptop does. Consequence for the guest image: nix/modules/nixos/worker.nix imports ${inputs.nixos-lima}/lima.nix, which is Lima-specific and cannot travel. What does travel is the rest of that module, which is the package list and the nix settings. nixos-generators has a DigitalOcean format, so the change is likely a format swap plus dropping the lima import rather than a rewrite. Also changes the threat model rather than keeping it: lima.yaml's containment (nothing mounted, no port forwarding, no host DNS) existed to protect the laptop from the guest. A droplet has no laptop to protect, and gains a public address, an SSH surface and a bill.

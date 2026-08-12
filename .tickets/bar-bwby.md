@@ -10,22 +10,22 @@ assignee: Roman Gonzalez
 parent: bar-m36e
 tags: [release-1]
 ---
-# A minimal account of the night
+# A minimal account of a run
 
 ## Context
 
-Release one asks whether the machine can be left alone overnight without doing
-damage. Answering that in the morning needs a record of what happened while
+Release one asks whether the machine can be left to run unattended without
+doing damage. Answering that afterwards needs a record of what happened while
 nobody was watching.
 
 This started life as the last step of the build order, on the reading that its
-job is to present the night's work. It is now the second step, because that
+job is to present the run's work. It is now the second step, because that
 reading was wrong.
 
 ## Problem
 
-Without a record, a night that never started looks exactly like a night that
-ran and was stopped safely. Both mornings show no damage, no bill and no work.
+Without a record, a run that never started looks exactly like a run that
+happened and was stopped safely. Both leave no damage, no bill and no work.
 The experiment then reports a pass it never earned.
 
 That makes the account the instrument, not the summary. Every other step in
@@ -65,4 +65,4 @@ the line for release one. Minimal is the requirement, not a compromise.
 
 **2026-08-10T01:57:58Z**
 
-Built. spike-account.sh writes account.jsonl beside the ledger; spike-sandbox arms it from an EXIT trap so a night that never started still leaves a row. Endings: RunFinished, RunCrashed, RunNeverStarted, WrapperStoppedWatching. The last two are not on the events board and are recorded as owed a sticky in job-model-decisions.md. CapacityCeilingReached is not available to the account: the host sees an exit code, not a reason, so a ceiling and a crash both arrive as RunCrashed with the code kept verbatim. Reasoning is in docs/developer/account-of-the-night.md. Two known holes, both documented: SIGKILL cannot be trapped (--attach closes it), and --attach trusts whatever marker is on the worker, so attaching with no run in flight reports the previous one.
+Built. spike-account.sh writes account.jsonl beside the ledger; spike-sandbox arms it from an EXIT trap so a run that never started still leaves a row. Endings: RunFinished, RunCrashed, RunNeverStarted, WrapperStoppedWatching. The last two are not on the events board and are recorded as owed a sticky in job-model-decisions.md. CapacityCeilingReached is not available to the account: the host sees an exit code, not a reason, so a ceiling and a crash both arrive as RunCrashed with the code kept verbatim. Reasoning is in docs/developer/account-of-a-run.md. Two known holes, both documented: SIGKILL cannot be trapped (--attach closes it), and --attach trusts whatever marker is on the worker, so attaching with no run in flight reports the previous one.

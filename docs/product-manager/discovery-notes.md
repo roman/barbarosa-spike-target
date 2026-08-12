@@ -19,22 +19,22 @@ reorder.
 | During | Gives the unattended agent enough to steer — assess the options an engineer would assess, pick one, execute |
 | After | Supplies the evidence the work is done, through the outcomes listed against each ticket |
 
-A thin spec does not fail in one place at three in the morning. It fails in
-all three at once: the tickets are wrong, the mid-run decisions are wrong,
+A thin spec does not fail in one place, deep into an unattended run. It fails
+in all three at once: the tickets are wrong, the mid-run decisions are wrong,
 and there is nothing left to check the result against.
 
-The failure path confirms it. When a night goes badly the response is not to
+The failure path confirms it. When a run goes badly the response is not to
 adjust the agent or the prompt — it is to reiterate on the spec session and
 run again. Every loop closes on the same document. That makes spec quality
 the highest-leverage variable in the system, and it is currently unmeasured.
 
-## DVRY2 — The morning presentation is load-bearing
+## DVRY2 — The presentation after a run is load-bearing
 
 *2026-08-08*
 
 Reviewing produced code is the largest part of what makes delegated work
 expensive, and the intent is to review high-level architecture rather than
-the diff. Those two positions only hold together if something in the morning
+the diff. Those two positions only hold together if something after the run
 stands in for reading the code.
 
 The presentation of what changed is that something. Treating it as a
@@ -51,7 +51,7 @@ before the work starts. Each agent session in the ralph loop produces a
 handoff explaining what it did.
 
 The first is evidence, because it predates the work and was not written by
-the party being checked. The second is narrative. A morning view that puts
+the party being checked. The second is narrative. A post-run view that puts
 them side by side — outcome, claim, session — is cheaper to build than it
 sounds, because both halves are generated already.
 

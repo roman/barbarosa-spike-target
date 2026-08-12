@@ -258,7 +258,7 @@ This is the exception to ~vision.md~'s promise of an id returned immediately.
 The job exists, holds its id, and will try again at a known time.
 
 Only backlog submissions reach this. Nobody is waiting, and capacity refilling
-overnight is the entire point of that path. The tool returns a ~job_id~ with a
+later is the entire point of that path. The tool returns a ~job_id~ with a
 state and a "not before" time.
 
 The claimed worker is released rather than held. Waiting for ~resets_at~ with a

@@ -24,7 +24,7 @@ running another experiment will not size it either.
 
 ## Problem
 
-Without a size, any ceiling set against the week is a guess. A night can pass
+Without a size, any ceiling set against the week is a guess. A run can pass
 every five-hour check and still exhaust the week, and an exhausted week locks
 the account for days. You recover from that exactly once, by waiting.
 
