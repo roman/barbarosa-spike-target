@@ -144,31 +144,96 @@ so the key can be neither listed nor deleted through `doctl`. It has nothing to
 authenticate against, but "the API stopped acknowledging it" is weaker than
 "it is gone".
 
+## The transport, proved on 2026-08-15
+
+The section above records a worker that boots. It says nothing about the
+wrapper being able to drive one, because at the time `sandbox-lib.sh` could
+not: it was built on `limactl shell` and `lima-$INSTANCE` git remotes. That
+wrapper now reaches a worker through a provider seam, and this is the run that
+checked the DigitalOcean half of it against a real droplet rather than against
+the suite's stubs.
+
+Droplet `592694751` at `146.190.58.78`, an `s-1vcpu-2gb` in `sfo3` created from
+image `240833320` — the same image the boot proof used. SSH answered 10 seconds
+after the droplet reported active, against the 44 seconds recorded on
+2026-08-12; the image is the same, so the difference is DigitalOcean's, not
+ours, and one observation of each is not a measurement.
+
+What ran was the wrapper's own functions with `SANDBOX_PROVIDER=digitalocean`,
+not a re-implementation of them, so what passed is what a run would execute:
+
+| Step | Result |
+|------|--------|
+| `sandbox_worker_id` | `digitalocean:146.190.58.78` |
+| `sandbox_shell_hint` | `ssh root@146.190.58.78` |
+| `sandbox_guest_url` | `root@146.190.58.78:/some/path` |
+| `sandbox_prepare_worker` | reachable, and `nix`, `git` and `claude` all answer |
+| `$HOME` on the guest | `/root` — asked for, not computed |
+| `sandbox_seed_project` | bare repo, push, clone, branch, credential helper |
+| `sandbox_pull_capture` | ledger row and run files tarred back |
+| `sandbox_pull_branch` | one commit returned and counted |
+
+Two results are worth more than the table gives them.
+
+**The push credential holds its shape on DigitalOcean.** The helper the guest
+was given reads `password=$BARBAROSA_PUSH_TOKEN` — the name, unexpanded — and a
+search of `.git/config` for a credential found none. That is the half of A8
+the boot proof left Lima-only. It is not the whole of A8: no token was minted
+and nothing was pushed to GitHub, so what is established is that the credential
+is delivered without landing at rest, not that it is refused where it should be.
+
+**A session that writes got its work back.** A commit made in the guest's
+working tree came home on `spike/seam-proof` and was counted. The boot proof
+ran only under `--permission-mode plan`, so this is the first time a change
+made on a droplet has been observed returning.
+
+Per-label isolation was confirmed on the machine rather than inferred:
+`/root/barbarosa-seam-proof`, its bare repo beside it, and
+`/tmp/spike-out-seam-proof`. Under Lima those names could have been constants,
+because each label got a VM of its own; a droplet is shared between labels and
+`spike-batch` launches them together.
+
+The droplet lived about 13 minutes and cost roughly $0.004. It was destroyed,
+and the destruction verified twice and then by a direct fetch returning 404 —
+a listing taken immediately after a delete has lied here before.
+
+**What this run did not cover** is the wrapper's own orchestration: it never
+launched a detached job, never polled for the marker, and never wrote an
+account row, because no subscription token was in the environment. Those are
+the paths that changed most recently, so they are the ones least covered by
+having run everything around them.
+
 ## What this settles, and what it does not
 
-Settled: the image boots, the toolchain is present, the disk resizes, the SSH
-key arrives, a headless session runs, `setsid` detachment survives, and the
-subscription token stays off argv and disk on DigitalOcean as it does on Lima.
+Settled by the boot run: the image boots, the toolchain is present, the disk
+resizes, the SSH key arrives, a headless session runs, `setsid` detachment
+survives, and the subscription token stays off argv and disk on DigitalOcean as
+it does on Lima.
 
-Not settled, and none of it was attempted:
+Settled by the transport run: the wrapper can drive a droplet. The project
+reaches one over SSH, a branch comes back from it, a capture comes back with
+it, the guest's credential helper holds the push token by name rather than by
+value, and concurrent labels do not share a path on the machine.
 
-- **The dispatcher.** Nothing ran anywhere but this laptop. A17 is untouched and
-  RSK4 is exactly where it was.
-- **The lid.** Every command in this run came from an awake laptop over an
+Not settled:
+
+- **The dispatcher.** Nothing has run anywhere but this laptop. A17 is
+  untouched and RSK4 is exactly where it was.
+- **The lid.** Every command in both runs came from an awake laptop over an
   interactive connection.
-- **The account.** No row was written. `sandbox-lib.sh` reaches DigitalOcean
-  nowhere — it is built on `limactl shell` and `lima-$INSTANCE` git remotes — so
-  `bar-bwby` stays in progress.
-- **Getting work back.** No branch was fetched and nothing was pushed. The
-  transport question `bar-y282` has to answer is untouched.
-- **The push credential.** Only the subscription token was delivered and
-  audited. A8 covers both, and the second one was not exercised here, so half of
-  A8 remains Lima-only.
-- **A session that writes.** The runs used `--permission-mode plan`. A real job
-  edits files, and nothing here observed one doing so on a droplet.
+- **The wrapper's own orchestration.** No detached job has been launched on a
+  droplet through `sandbox-lib.sh`, no marker polled for, and no account row
+  written, so `bar-bwby` stays in progress. Both runs stopped either side of
+  it: the boot run launched a session by hand, and the transport run drove
+  everything around the launch.
+- **The push credential against GitHub.** It is delivered without landing at
+  rest, which is half of A8. Whether a ruleset refuses what it should refuse
+  was settled separately in SPK6, on Lima, and nothing has re-checked it from a
+  droplet.
 
-The last two are the ones most likely to surprise someone reading this as a
-broader pass than it was.
+The third is the one most likely to surprise someone reading this as a broader
+pass than it is: everything a run does has now been exercised on a droplet
+except the part that decides whether the run happened.
 
 ## Reproducing it
 
