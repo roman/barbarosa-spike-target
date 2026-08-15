@@ -86,14 +86,17 @@ run_sandbox() {
     # case pass against a value that was present, and would write an operator's
     # real credential into a log under /tmp.
     [[ -n ${STUB_KEEP_PUSH_TOKEN:-} ]] || unset BARBAROSA_PUSH_TOKEN
+    # Same reasoning as the push token above: an operator with either of these
+    # exported would otherwise run a different suite than CI does, and the cases
+    # that assert the lima default would fail on their machine alone.
+    [[ -n ${STUB_KEEP_PROVIDER:-} ]] || unset SANDBOX_PROVIDER SANDBOX_DROPLET_IP
     # shellcheck source=./sandbox-lib.sh disable=SC1091
     source "$SCRIPT_DIR/sandbox-lib.sh"
     cd "${SANDBOX_TEST_REPO:-$REPO_ROOT}"
 
     # Every stub below is called by the sourced library rather than from this
     # file, and ACCOUNT_COMMITS is read by its exit handler.
-    sandbox_build_image() { :; }
-    sandbox_start_vm() { :; }
+    sandbox_prepare_worker() { :; }
     sandbox_pull_capture() { return "${STUB_CAPTURE_RC:-0}"; }
     sandbox_pull_branch() { ACCOUNT_COMMITS="${STUB_COMMITS:-0}"; }
     sandbox_seed_project() { return "${STUB_SEED_RC:-0}"; }
@@ -116,11 +119,26 @@ run_sandbox() {
           [[ -z ${STUB_LAUNCHED_FILE:-} ]] || : >"$STUB_LAUNCHED_FILE"
           # The launch is the one call carrying secrets. Recording its stdin and
           # its arguments is what lets a case assert where they went.
-          [[ -z ${STUB_LAUNCH_STDIN:-} ]] || cat >"$STUB_LAUNCH_STDIN"
+          #
+          # Drained even when nothing is recording it. The wrapper pipes two
+          # secrets in, so a stub that returns without reading races printf into
+          # SIGPIPE; under pipefail that reads as a failed launch, in whichever
+          # case happened to lose the race. That made the whole suite fail about
+          # one run in eight, on a different assertion each time.
+          if [[ -n ${STUB_LAUNCH_STDIN:-} ]]; then
+            cat >"$STUB_LAUNCH_STDIN"
+          else
+            cat >/dev/null
+          fi
           [[ -z ${STUB_LAUNCH_ARGV:-} ]] || printf '%s\n' "$*" >"$STUB_LAUNCH_ARGV"
           return "${STUB_LAUNCH_RC:-0}"
           ;;
-        *spike-runner*) return "${STUB_RUNNER_WRITE_RC:-0}" ;;
+        *spike-runner*)
+          # The runner body names the working tree the session is dropped into,
+          # which nothing else the wrapper sends does.
+          [[ -z ${STUB_RUNNER_STDIN:-} ]] || cat >"$STUB_RUNNER_STDIN"
+          return "${STUB_RUNNER_WRITE_RC:-0}"
+          ;;
         *.exit_code*) printf '%s' "${STUB_EXIT_CODE:-}" ;;
         *) echo "/guest/home" ;;
       esac
@@ -228,6 +246,10 @@ if row="$(row_of "$out_dir")"; then
   assert_eq "the exit code is recorded" "0" "$(jq -r .exit_code <<<"$row")"
   assert_eq "the commit count reaches the row" "3" "$(jq -r .commits <<<"$row")"
   assert_eq "a launched run has a start time" "false" "$(jq -r '.started_at == null' <<<"$row")"
+  # The provider cases pin sandbox_worker_id on its own; this is the wiring
+  # between it and the row, which is the half that was actually wrong before.
+  assert_eq "the row names the worker it ran on" "lima:barbarosa-worker-acct-ok" \
+    "$(jq -r .worker <<<"$row")"
 else
   _fail "a finished run leaves a row" "row" "missing"
 fi
@@ -473,6 +495,190 @@ STUB_KEEP_PUSH_TOKEN=yes BARBAROSA_PUSH_TOKEN=" ghs_padded " \
   run_sandbox_clean --label acct-wspush --out-dir "$out_dir" || rc=$?
 assert_eq "surrounding whitespace in the push token is refused" "2" "$rc"
 rm -rf "$out_dir"
+
+# --- Which worker the transport talks to ------------------------------------
+#
+# The wrapper reaches a worker over the operations the library's provider
+# section names. Everything else in it is the same whether that worker is a Lima
+# VM on the laptop or a droplet in a data centre.
+#
+# These cases pin that boundary by calling the operations directly. Neither kind
+# of worker has to exist: what is under test is which command would be run, not
+# what it would return. `ssh` itself is shadowed rather than left real, so the
+# transport that actually carries the token can be asserted on its argv.
+
+provider_probe() {
+  local provider="$1" fn="$2"
+  shift 2
+  (
+    set -uo pipefail
+    # Distinguishes an unset provider from one set to the empty string. They
+    # take different branches of ${SANDBOX_PROVIDER:-lima}, and only the unset
+    # one is what a plain invocation actually does.
+    if [[ -z $provider ]]; then
+      unset SANDBOX_PROVIDER
+    else
+      export SANDBOX_PROVIDER="$provider"
+    fi
+    export SANDBOX_DROPLET_IP=198.51.100.7
+    # shellcheck source=./sandbox-lib.sh disable=SC1091
+    source "$SCRIPT_DIR/sandbox-lib.sh"
+    INSTANCE=test-worker
+    # shellcheck disable=SC2329  # called by the sourced library, not from here
+    ssh() { printf '%s\n' "$*"; }
+    "$fn" "$@"
+  ) 2>&1
+}
+
+assert_eq "lima addresses a guest path through its own ssh alias" \
+  "lima-test-worker:/guest/project" \
+  "$(provider_probe lima sandbox_guest_url /guest/project)"
+
+assert_eq "digitalocean addresses the same path at the droplet" \
+  "root@198.51.100.7:/guest/project" \
+  "$(provider_probe digitalocean sandbox_guest_url /guest/project)"
+
+# An unset SANDBOX_PROVIDER has to keep meaning Lima. Every recorded spike run
+# so far was launched without one, and a default that moved would point those
+# invocations at a droplet.
+assert_eq "an unnamed provider is still lima" \
+  "lima-test-worker:/guest/project" \
+  "$(provider_probe "" sandbox_guest_url /guest/project)"
+
+# git has to reach the worker the same way the shell does, or seeding pushes to
+# one machine and the run happens on another.
+assert_contains "git reaches a lima guest through lima's ssh config" \
+  ".lima/test-worker/ssh.config" \
+  "$(provider_probe lima sandbox_git_ssh_command)"
+
+# A droplet gets a new host key on every create and its address is recycled
+# between droplets, so pinning the key is not possible and writing it to the
+# operator's known_hosts would break the next droplet that reuses the address.
+assert_contains "a droplet's host key does not reach the operator's known_hosts" \
+  "UserKnownHostsFile=/dev/null" \
+  "$(provider_probe digitalocean sandbox_git_ssh_command)"
+
+# The wrapper prints this when a capture is stranded or a wait expires. Naming
+# limactl for a droplet sends the operator to a tool that has never heard of it.
+assert_contains "a stranded lima run is recovered with limactl" \
+  "limactl shell test-worker" \
+  "$(provider_probe lima sandbox_shell_hint)"
+
+assert_contains "a stranded droplet run is recovered over ssh" \
+  "198.51.100.7" \
+  "$(provider_probe digitalocean sandbox_shell_hint)"
+
+# The shell is the one operation that carries both secrets, so what it invokes
+# matters more than the four printf operations above. Asserted on argv rather
+# than trusted, because every property here is a bare ssh flag that would fail
+# silently: a pty would echo the token into the host's scrollback, a recorded
+# host key would refuse the next droplet to reuse the address, and the wrong
+# user would land the run somewhere it has no business being.
+lima_shell="$(provider_probe lima sandbox_ssh whoami)"
+assert_contains "a lima shell refuses a pty" "-T" "$lima_shell"
+assert_contains "and goes through lima's own ssh config" \
+  ".lima/test-worker/ssh.config" "$lima_shell"
+assert_contains "and addresses lima's host alias" "lima-test-worker" "$lima_shell"
+
+droplet_shell="$(provider_probe digitalocean sandbox_ssh whoami)"
+assert_contains "a droplet shell refuses a pty too" "-T" "$droplet_shell"
+assert_contains "and connects as root, the account DO installs the key for" \
+  "root@198.51.100.7" "$droplet_shell"
+assert_contains "and does not record the droplet's host key" \
+  "UserKnownHostsFile=/dev/null" "$droplet_shell"
+assert_contains "and carries the command it was given" "whoami" "$droplet_shell"
+
+# The account is the instrument every other guard is read with, so a row that
+# names the wrong machine is worse than one that names none. Several labels can
+# share a droplet, and a per-label name would report them as isolated.
+assert_eq "a lima run is accounted against its own VM" \
+  "lima:test-worker" "$(provider_probe lima sandbox_worker_id)"
+assert_eq "a droplet run is accounted against the droplet, not the label" \
+  "digitalocean:198.51.100.7" "$(provider_probe digitalocean sandbox_worker_id)"
+
+# --- A provider that cannot be honoured -------------------------------------
+#
+# Selecting the worker is the first thing that can be wrong and the last thing
+# that announces itself: every one of these fails by contacting the wrong
+# machine, or none, which reads downstream as a run that did nothing.
+
+out_dir="$(mktemp -d)"
+rc=0
+STUB_KEEP_PROVIDER=yes SANDBOX_PROVIDER=nonesuch run_sandbox_clean --label acct-badprovider --out-dir "$out_dir" || rc=$?
+assert_eq "an unknown provider is refused" "2" "$rc"
+row="$(row_of "$out_dir")" || row=""
+assert_eq "and the refusal is accounted for" "RunNeverStarted" "$(jq -r .ending <<<"$row")"
+assert_contains "and the reason names the setting" "SANDBOX_PROVIDER" "$(jq -r .detail <<<"$row")"
+rm -rf "$out_dir"
+
+# The address is the whole of what this provider knows about its worker. Without
+# it there is nothing to fall back on, and a default would be someone else's
+# machine.
+out_dir="$(mktemp -d)"
+rc=0
+STUB_KEEP_PROVIDER=yes SANDBOX_PROVIDER=digitalocean SANDBOX_DROPLET_IP='' \
+  run_sandbox_clean --label acct-noaddress --out-dir "$out_dir" || rc=$?
+assert_eq "digitalocean without an address is refused" "2" "$rc"
+row="$(row_of "$out_dir")" || row=""
+assert_eq "and reads as a run that never happened" "RunNeverStarted" "$(jq -r .ending <<<"$row")"
+assert_contains "and the reason names the address" "SANDBOX_DROPLET_IP" "$(jq -r .detail <<<"$row")"
+rm -rf "$out_dir"
+
+# --reset promises a worker no earlier session has touched. This provider cannot
+# yet deliver that, and a silent no-op would hand back a reused droplet while the
+# operator believed it was fresh -- the same shape of failure as a run that never
+# started reading as a pass.
+out_dir="$(mktemp -d)"
+rc=0
+STUB_KEEP_PROVIDER=yes SANDBOX_PROVIDER=digitalocean SANDBOX_DROPLET_IP=198.51.100.7 \
+  run_sandbox_clean --label acct-doreset --out-dir "$out_dir" --reset || rc=$?
+assert_eq "a reset this provider cannot honour is refused" "2" "$rc"
+row="$(row_of "$out_dir")" || row=""
+assert_eq "and reads as a run that never happened" "RunNeverStarted" "$(jq -r .ending <<<"$row")"
+assert_contains "rather than quietly reusing the droplet" "doctl" "$(jq -r .detail <<<"$row")"
+rm -rf "$out_dir"
+
+# --- Two labels on one worker -----------------------------------------------
+#
+# Under Lima each label gets its own VM, so the guest paths could be constants
+# and nothing noticed. A droplet is shared, and spike-batch launches labels
+# concurrently: with shared paths the second run clears the first's output
+# directory, overwrites the runner script the first's detached job is still
+# reading, and both wrappers then collect whichever exit code and ledger row
+# arrived last. Two runs, one result, both recorded as successes.
+#
+# Read off the launch command rather than from a live pair of runs, since what
+# has to differ is the paths themselves.
+
+launch_paths_for() {
+  local label="$1" argv_log
+  argv_log="$(mktemp)"
+  STUB_LAUNCH_ARGV="$argv_log" STUB_EXIT_CODE=0 \
+    run_sandbox_clean --label "$label" --out-dir "$(mktemp -d)" >/dev/null 2>&1 || true
+  cat "$argv_log"
+  rm -f "$argv_log"
+}
+
+paths_one="$(launch_paths_for two-on-one-a)"
+paths_two="$(launch_paths_for two-on-one-b)"
+
+assert_contains "a run's output directory carries its label" \
+  "/tmp/spike-out-two-on-one-a" "$paths_one"
+assert_excludes "and not another run's" \
+  "/tmp/spike-out-two-on-one-b" "$paths_one"
+assert_contains "the runner script carries it too" \
+  "/tmp/spike-runner-two-on-one-b.sh" "$paths_two"
+assert_excludes "so a second launch cannot overwrite the first's" \
+  "/tmp/spike-runner-two-on-one-a.sh" "$paths_two"
+
+# The working tree is the worst of the three to share: a second run checking out
+# its own branch would move the tree under a session that is still editing it.
+runner_body="$(mktemp)"
+STUB_RUNNER_STDIN="$runner_body" STUB_EXIT_CODE=0 \
+  run_sandbox_clean --label two-on-one-c --out-dir "$(mktemp -d)" >/dev/null 2>&1 || true
+assert_contains "each run gets its own working tree on the worker" \
+  "-two-on-one-c" "$(grep '^cd ' "$runner_body")"
+rm -f "$runner_body"
 
 # --- Summary ----------------------------------------------------------------
 

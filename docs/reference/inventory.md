@@ -18,7 +18,7 @@
 `nix/modules/nixos/worker.nix` — NixOS worker module, platform-neutral: claude-code, git, jq, ripgrep, flakes
 `nix/modules/nixos/worker-lima.nix` — the worker module plus nixos-lima's guest module
 `nix/packages/spike-run/default.nix` — Nix package for spike-run.sh with runtime dependencies
-`nix/packages/spike-sandbox/default.nix` — Nix package: runs one spike task in a disposable Lima VM
+`nix/packages/spike-sandbox/default.nix` — Nix package: runs one spike task on a Lima VM or a DigitalOcean droplet
 `nix/packages/spike-report/default.nix` — Nix package for spike-report.sh
 `nix/packages/spike-batch/default.nix` — Nix package for spike-batch.sh
 `nix/packages/spike-settle/default.nix` — Nix package for spike-settle.sh

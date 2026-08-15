@@ -27,6 +27,40 @@ One host-facing default remains. The guest reaches the laptop at
 one hop away from the session. Removing that means changing the network mode,
 which has not been done.
 
+## Which worker runs the task
+
+`SANDBOX_PROVIDER` picks between a Lima VM on the laptop, which is the default,
+and a DigitalOcean droplet named by `SANDBOX_DROPLET_IP`. The wrapper asks a
+worker only for a shell, the environment git needs to reach it, a URL for a
+repository path on it, how it is identified in the account, what to tell a human
+who has to take over, and the means to bring one up and tear one down.
+Everything outside the two provider sections in `sandbox-lib.sh` is written
+against those.
+
+The droplet provider drives a machine that already exists. Creating and
+destroying one is still done by hand with `doctl`, which is why `--reset` is
+refused rather than skipped under that provider: the flag promises a worker no
+earlier session has touched, and quietly returning a reused droplet would look
+exactly like a fresh one.
+
+Three things differ under a droplet and are worth knowing. The guest answers as
+`root` rather than as a suffixed Lima user, which is why the wrapper asks the
+guest for `$HOME` instead of computing it. The host key is neither pinned nor
+recorded, because a droplet gets a new one on every create and DigitalOcean
+recycles addresses between droplets; what stands in for host-key verification is
+that the address came from the DigitalOcean API over TLS.
+
+The third is why every guest path carries the run's label. Under Lima each label
+gets its own VM, so the output directory, the runner script and the working tree
+could be fixed names and nothing collided. A droplet is shared between labels,
+and `spike-batch` launches them concurrently — so with fixed names a second run
+would clear the first's output directory, overwrite the runner script its
+detached job was still reading, and check out its own branch in the working tree
+the first was editing. Both wrappers would then collect whichever exit code and
+ledger row arrived last, and record two successes from one result. Naming the
+paths for the label puts that isolation where every provider gets it, rather
+than resting it on a per-label VM that only one provider has.
+
 ## How the work gets in and out
 
 Moving the work in and out never touches GitHub, so no ssh-agent, deploy key, or
@@ -34,12 +68,13 @@ PAT is involved in it. A session that pushes to a GitHub remote of its own uses
 the credential in [push-credential.md](push-credential.md), which travels the
 same stdin channel as the token below.
 
-Going in, the host pushes `HEAD` over Lima's per-instance SSH forward
-(`~/.lima/<instance>/ssh.config`, which uses a keypair Lima generated for
-itself) into a bare repo inside the guest. The guest clones that into a working
-tree and checks out `spike/<label>`.
+Going in, the host pushes `HEAD` over SSH into a bare repo on the worker. The
+guest clones that into a working tree and checks out `spike/<label>`. Under Lima
+that SSH is the per-instance forward at `~/.lima/<instance>/ssh.config`, using a
+keypair Lima generated for itself; under DigitalOcean it is a direct connection
+to `root` at the droplet's address.
 
-Coming out, the host fetches that branch from the guest's working clone.
+Coming out, the host fetches that branch from the worker's working clone.
 Reviewing a run is `git log HEAD..spike/s1-01`. The wrapper counts the commits
 rather than trusting the fetch, because it cut the branch itself and the fetch
 succeeds whether or not the session committed anything.

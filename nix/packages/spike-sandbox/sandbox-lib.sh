@@ -1,28 +1,42 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Runs one spike task inside a Lima NixOS VM instead of on the laptop. The
-# session gets bypassPermissions either way; the VM bounds where that grant
-# reaches.
+# Runs one spike task on a worker instead of on the laptop. The session gets
+# bypassPermissions either way; the worker bounds where that grant reaches.
 #
-# Nothing is mounted from the host, so the project travels as a git push over
-# Lima's own SSH forward into a bare repo inside the guest, and the work
-# travels back as a branch fetched from the guest's working clone. Git never
-# touches GitHub, so no ssh-agent, deploy key, or PAT is involved.
+# A worker is a Lima VM on the laptop or a DigitalOcean droplet, chosen by
+# SANDBOX_PROVIDER. Which one it is reaches only the provider sections below;
+# the rest of this file drives a worker it cannot identify.
+#
+# Nothing is mounted from the host either way, so the project travels as a git
+# push over SSH into a bare repo on the worker, and the work travels back as a
+# branch fetched from the worker's working clone. Git never touches GitHub, so
+# no ssh-agent, deploy key, or PAT is involved.
 #
 # Expected env (set by the Nix wrapper):
 #   SANDBOX_LIMA_YAML        path to lima.yaml in /nix/store
 #
 # Expected env (set by the user):
 #   CLAUDE_CODE_OAUTH_TOKEN  from `claude setup-token` on the host
+#   SANDBOX_PROVIDER         lima (the default) or digitalocean
+#   SANDBOX_DROPLET_IP       the droplet's public address, under digitalocean
 
-# One VM per label, so runs with different labels are independent and can be
-# launched together. That is the only way to ask whether the shared rate window
-# caps parallelism ahead of the worker count, which is A1.
+# One Lima VM per label, so runs with different labels are independent and can
+# be launched together. That is the only way to ask whether the shared rate
+# window caps parallelism ahead of the worker count, which is A1.
 INSTANCE_PREFIX="${SANDBOX_INSTANCE_PREFIX:-barbarosa-worker}"
-GUEST_OUT_DIR="/tmp/spike-out"
+# Every guest path carries the label, because a worker is not necessarily one
+# run's own. Under Lima each label gets its own VM and these could be constants;
+# a droplet is shared between labels, and spike-batch launches concurrent runs.
+# Sharing them would let a second run clear the first's output directory,
+# overwrite the runner script a detached job is still reading, and hand each
+# wrapper the other's exit code and ledger row -- two runs reported as two
+# successes from one result. Keeping the label in the path puts that isolation
+# where every provider gets it, rather than in a per-label VM that only one
+# provider has.
+GUEST_OUT_ROOT="/tmp/spike-out"
 # Outside GUEST_OUT_DIR, which the launcher clears before every run.
-GUEST_RUNNER="/tmp/spike-runner.sh"
+GUEST_RUNNER_ROOT="/tmp/spike-runner"
 # A ceiling on waiting, not on the job: the job is detached and keeps running.
 # The longest run recorded so far is 668 seconds, so this is an order of
 # magnitude of headroom before the wrapper stops watching and says where to
@@ -35,8 +49,8 @@ sandbox_usage() {
 Usage: spike-sandbox --label L --task-file F --model M --permission-mode P
                      [--out-dir DIR] [--reset]
 
-Runs one spike task inside the barbarosa worker VM and brings back both the
-ledger row and the branch the session committed.
+Runs one spike task on a barbarosa worker and brings back both the ledger row
+and the branch the session committed.
 
 Required:
   --label            Ledger label for this run (e.g. s1-01). Also names the
@@ -46,18 +60,19 @@ Required:
                      working tree.
   --model            Model to run (e.g. sonnet, opus).
   --permission-mode  Passed through to claude in the guest. bypassPermissions
-                     is the point of running in a VM.
+                     is the point of running on a worker.
   --max-budget-usd   Ceiling on what the run may spend, passed through. Bounds
                      what one runaway session takes from an allowance every
                      other worker shares.
 
 Optional:
   --out-dir          Host spike directory (default: $PWD/spikes/s1).
-  --reset            Delete the worker VM first, so the run starts on a guest
-                     no earlier session has touched.
+  --reset            Delete the worker first, so the run starts on one no
+                     earlier session has touched. Only the lima provider can
+                     honour this; a droplet is destroyed with doctl.
   --warm             Build the image, boot the worker and seed the repository,
-                     then stop without running the task. Used to take VM setup
-                     out of the way before timing concurrent runs.
+                     then stop without running the task. Used to take worker
+                     setup out of the way before timing concurrent runs.
   --attach           Rejoin a run already in flight on the worker instead of
                      starting one: wait for it to finish, then collect the
                      capture and the branch. The job is detached from the
@@ -71,6 +86,9 @@ BARBAROSA_PUSH_TOKEN is optional and travels the same way. Mint one with
 spike-push-token; it expires in an hour, so mint it per run rather than keeping
 one. Without it the guest can still commit, and any push to a remote that wants
 authentication fails.
+
+SANDBOX_PROVIDER picks the worker: lima (the default) boots a VM on this
+laptop, digitalocean drives an existing droplet named by SANDBOX_DROPLET_IP.
 EOF
 }
 
@@ -96,6 +114,7 @@ sandbox_arm_account() {
   ACCOUNT_EXIT_CODE=""
   ACCOUNT_COMMITS=""
   ACCOUNT_DETAIL=""
+  ACCOUNT_WORKER=""
   mkdir -p "$1"
   trap sandbox_on_exit EXIT
 }
@@ -110,7 +129,7 @@ sandbox_on_exit() {
   [[ -n $ACCOUNT_COMMITS ]] && args+=(--commits "$ACCOUNT_COMMITS")
   [[ -n $ACCOUNT_DETAIL ]] && args+=(--detail "$ACCOUNT_DETAIL")
   [[ -n ${WORK_BRANCH:-} ]] && args+=(--branch "$WORK_BRANCH")
-  [[ -n ${INSTANCE:-} ]] && args+=(--worker "$INSTANCE")
+  [[ -n ${ACCOUNT_WORKER:-} ]] && args+=(--worker "$ACCOUNT_WORKER")
 
   # A failure to record the run must not also decide its exit status: the
   # run's own outcome is the one the caller is owed.
@@ -118,18 +137,149 @@ sandbox_on_exit() {
     echo "spike-sandbox: could not write the account row to $ACCOUNT_OUT" >&2
 }
 
+# --- The worker, and how the wrapper reaches it ------------------------------
+#
+# The wrapper asks a worker only for what the operations below name: a shell,
+# the environment git needs to reach it, a URL for a repository path on it, how
+# it is identified in the account, what to tell a human who has to take over,
+# and the means to bring one up and tear one down. Everything outside the two
+# provider sections is written against these and never learns which kind of
+# worker answered.
+#
+# lima is the default because every spike run recorded so far was launched
+# without this set, and a default that moved would point those invocations at a
+# machine in a data centre.
+SANDBOX_PROVIDER="${SANDBOX_PROVIDER:-lima}"
+
+sandbox_ssh() { "${SANDBOX_PROVIDER}_ssh" "$@"; }
+sandbox_git_ssh_command() { "${SANDBOX_PROVIDER}_git_ssh_command"; }
+sandbox_guest_url() { "${SANDBOX_PROVIDER}_guest_url" "$1"; }
+sandbox_shell_hint() { "${SANDBOX_PROVIDER}_shell_hint"; }
+sandbox_worker_id() { "${SANDBOX_PROVIDER}_worker_id"; }
+sandbox_prepare_worker() { "${SANDBOX_PROVIDER}_prepare_worker"; }
+sandbox_reset_worker() { "${SANDBOX_PROVIDER}_reset_worker"; }
+
+# Checked before anything is built or booted, because choosing the worker is the
+# first thing that can be wrong and the last to announce itself. Every way it
+# fails ends with the wrapper talking to the wrong machine or to none, and from
+# downstream that is indistinguishable from a run that did nothing.
+sandbox_check_provider() {
+  case "$SANDBOX_PROVIDER" in
+    lima)
+      [[ -n ${SANDBOX_LIMA_YAML:-} ]] ||
+        sandbox_die "SANDBOX_LIMA_YAML is unset; the Nix wrapper sets it, so this is a broken install rather than a missing argument"
+      ;;
+    digitalocean)
+      [[ -n ${SANDBOX_DROPLET_IP:-} ]] ||
+        sandbox_die "SANDBOX_PROVIDER=digitalocean needs SANDBOX_DROPLET_IP, the droplet's public address"
+      ;;
+    *)
+      sandbox_die "unknown SANDBOX_PROVIDER '$SANDBOX_PROVIDER' (expected lima or digitalocean)"
+      ;;
+  esac
+}
+
+# --- Provider: a Lima VM on the laptop ---------------------------------------
+
 # Every guest command goes through ssh with an explicit -T. limactl shell
 # allocates a pty when its stdout is a terminal, and a pty echoes stdin back to
 # the host terminal -- which would print the token into scrollback, tmux logs,
 # and anything recording the session. A pty would also translate LF in the tar
-# stream below. -T removes the guesswork from both.
-sandbox_ssh() {
+# stream the capture travels in. -T removes the guesswork from both.
+lima_ssh() {
   ssh -T -F "$HOME/.lima/$INSTANCE/ssh.config" "lima-$INSTANCE" "$@"
 }
 
-sandbox_main() {
-  : "${SANDBOX_LIMA_YAML:?internal: SANDBOX_LIMA_YAML not set by wrapper}"
+lima_git_ssh_command() {
+  printf 'ssh -F "%s"' "$HOME/.lima/$INSTANCE/ssh.config"
+}
 
+lima_guest_url() {
+  printf 'lima-%s:%s' "$INSTANCE" "$1"
+}
+
+lima_shell_hint() {
+  printf 'limactl shell %s' "$INSTANCE"
+}
+
+lima_worker_id() {
+  printf 'lima:%s' "$INSTANCE"
+}
+
+lima_prepare_worker() {
+  lima_build_image
+  lima_start_vm
+}
+
+# --- Provider: a DigitalOcean droplet ----------------------------------------
+#
+# This drives a droplet that already exists, named by its address. Creating and
+# destroying one is the next piece of SPK13 and slots in at
+# digitalocean_prepare_worker and digitalocean_reset_worker without the rest of
+# this file noticing.
+
+# This connection is not host-key authenticated, and it carries both secrets.
+# Say that plainly rather than argue it away: a droplet gets a new host key
+# whenever one is created and DigitalOcean recycles addresses between droplets,
+# so there is nothing to pin and recording a key would make the next droplet
+# reusing the address look like an attack. Nothing here verifies that the
+# machine answering is the one that was created. Closing it needs a host keypair
+# injected through cloud-init user-data and pinned in a per-run known_hosts
+# file, which is work for whoever automates droplet creation.
+#
+# The timeouts are not tuning. Without them a droplet that stops answering
+# blocks the poll loop inside ssh, so SANDBOX_RUN_TIMEOUT is never reached, no
+# account row is written, and a batch waits on it forever. Lima over loopback
+# cannot fail that way, which is why the Lima side never needed them.
+DIGITALOCEAN_SSH_OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
+
+# -T for the reasons lima_ssh gives: no pty, so the token cannot be echoed into
+# the host's scrollback and the capture's tar stream is not translated.
+digitalocean_ssh() {
+  # shellcheck disable=SC2086  # a fixed option list, deliberately word-split
+  ssh -T $DIGITALOCEAN_SSH_OPTS "root@$SANDBOX_DROPLET_IP" "$@"
+}
+
+digitalocean_git_ssh_command() {
+  printf 'ssh %s' "$DIGITALOCEAN_SSH_OPTS"
+}
+
+# root, because that is the account DigitalOcean's metadata service installs the
+# SSH key for and the image takes it from there.
+digitalocean_guest_url() {
+  printf 'root@%s:%s' "$SANDBOX_DROPLET_IP" "$1"
+}
+
+digitalocean_shell_hint() {
+  printf 'ssh root@%s' "$SANDBOX_DROPLET_IP"
+}
+
+# The address, because that is the whole of what identifies this worker. The
+# per-label instance name would be a fiction here: several labels can share one
+# droplet, and naming each of them differently would tell a reader of the
+# account that runs were isolated when they were not.
+digitalocean_worker_id() {
+  printf 'digitalocean:%s' "$SANDBOX_DROPLET_IP"
+}
+
+digitalocean_prepare_worker() {
+  # Checked rather than assumed. Under Lima a worker that will not start fails
+  # loudly at limactl; a droplet is an address that may answer nothing, or may
+  # answer as a machine that is not a worker at all. Either way the first thing
+  # to notice would otherwise be a failed run minutes later. The commands named
+  # are what the runner needs before it can get off the ground.
+  digitalocean_ssh 'command -v nix git claude >/dev/null' ||
+    sandbox_die "root@$SANDBOX_DROPLET_IP did not answer as a barbarosa worker; check the droplet is running, holds your key, and booted the worker image"
+}
+
+# Refused rather than skipped. --reset promises a worker no earlier session has
+# touched, and quietly handing back a reused droplet is the failure this spike
+# exists to catch: a guard that was never asked reads exactly like one that held.
+digitalocean_reset_worker() {
+  sandbox_die "--reset cannot be honoured for a droplet yet; destroy it with \`doctl compute droplet delete\` and create a fresh one"
+}
+
+sandbox_main() {
   local label="" task_file="" model="" permission_mode="" reset="" warm="" attach=""
   local max_budget_usd=""
   local out_dir="$PWD/spikes/s1"
@@ -172,6 +322,8 @@ sandbox_main() {
     ACCOUNT_ENDING=""
   fi
 
+  sandbox_check_provider
+
   [[ -n ${CLAUDE_CODE_OAUTH_TOKEN:-} ]] || sandbox_die "CLAUDE_CODE_OAUTH_TOKEN is unset; run \`claude setup-token\` on the host"
   sandbox_check_token
 
@@ -183,21 +335,37 @@ sandbox_main() {
   WORK_BRANCH="spike/$label"
 
   # Lima names allow neither underscores nor uppercase, and the label regex
-  # permits both.
+  # permits both. Applied whichever provider is selected, so one label names the
+  # same worker everywhere rather than only where the stricter rule bites.
   INSTANCE="$INSTANCE_PREFIX-$(printf '%s' "$label" | tr '[:upper:]_.' '[:lower:]--')"
-  echo ">>> Worker: $INSTANCE"
+
+  # Resolved once into a variable the exit handler reads, rather than dispatched
+  # from inside the trap. A trap that dispatches would fail with "command not
+  # found" on exactly the path where the provider name was the thing that was
+  # wrong, and that is a row which still has to be written.
+  ACCOUNT_WORKER="$(sandbox_worker_id)"
+  echo ">>> Worker: $ACCOUNT_WORKER"
 
   sandbox_preflight "$label" "$task_file"
 
-  sandbox_build_image
-  [[ -n $reset ]] && sandbox_reset_vm
-  sandbox_start_vm
+  # After the preflight, which is where the label is checked against the pattern
+  # that makes it safe to put in a path.
+  GUEST_OUT_DIR="$GUEST_OUT_ROOT-$label"
+  GUEST_RUNNER="$GUEST_RUNNER_ROOT-$label.sh"
 
-  # Lima appends a .linux/.darwin suffix to the guest home, so ask rather than
-  # assume. Single quotes are intentional: $HOME must expand in the guest.
+  # A reset now happens before the image is built rather than after. The worker
+  # holds nothing durable -- the repository is seeded per run and the capture is
+  # pulled -- so a build that fails after the delete costs a boot rather than
+  # anything the operator wanted kept.
+  [[ -n $reset ]] && sandbox_reset_worker
+  sandbox_prepare_worker
+
+  # Asked rather than assumed, because it differs by provider: Lima appends a
+  # .linux or .darwin suffix to the guest home, and a droplet answers as root.
+  # Single quotes are intentional: $HOME must expand in the guest.
   # shellcheck disable=SC2016
   GUEST_HOME="$(sandbox_ssh 'echo $HOME')"
-  GUEST_PROJECT_DIR="$GUEST_HOME/$PROJECT_NAME"
+  GUEST_PROJECT_DIR="$GUEST_HOME/$PROJECT_NAME-$label"
 
   # Rejoining a run whose launching wrapper is gone. Without this the detached
   # job survives a lost connection but its capture cannot be collected, which
@@ -206,6 +374,11 @@ sandbox_main() {
   # the repository under a live session.
   if [[ -n $attach ]]; then
     local attach_rc=0
+    # An attach pointed at a worker that never held this label would otherwise
+    # poll for a marker nothing will write, wait out the full timeout, and record
+    # WrapperStoppedWatching -- which reads exactly like a run still going.
+    sandbox_ssh "test -d '$GUEST_OUT_DIR'" ||
+      sandbox_die "no run for '$label' on $ACCOUNT_WORKER; nothing to rejoin"
     # Committing to watch a job this wrapper did not start, so the same default
     # applies as after a launch: if it dies or gives up here, it stopped
     # watching rather than found that nothing ran. ACCOUNT_STARTED_AT stays
@@ -214,7 +387,7 @@ sandbox_main() {
     ACCOUNT_ENDING="WrapperStoppedWatching"
     sandbox_wait_for_spike "$label" || attach_rc=$?
     sandbox_record_ending "$attach_rc"
-    sandbox_pull_capture "$out_dir" || sandbox_die "capture was lost; recover it from $GUEST_OUT_DIR with: limactl shell $INSTANCE"
+    sandbox_pull_capture "$out_dir" || sandbox_die "capture was lost; recover it from $GUEST_OUT_DIR with: $(sandbox_shell_hint)"
     sandbox_pull_branch
     return "$attach_rc"
   fi
@@ -225,7 +398,7 @@ sandbox_main() {
   # before the measured interval, but they stagger when the interval starts. A
   # batch that wants its runs live at the same moment warms each worker first.
   if [[ -n $warm ]]; then
-    echo ">>> Warm: $INSTANCE ready"
+    echo ">>> Warm: $ACCOUNT_WORKER ready"
     return 0
   fi
 
@@ -233,7 +406,7 @@ sandbox_main() {
   sandbox_run_spike "$label" "$TASK_FILE_REL" "$model" "$permission_mode" "$max_budget_usd" || run_rc=$?
   sandbox_record_ending "$run_rc"
 
-  sandbox_pull_capture "$out_dir" || sandbox_die "capture was lost; recover it from $GUEST_OUT_DIR with: limactl shell $INSTANCE"
+  sandbox_pull_capture "$out_dir" || sandbox_die "capture was lost; recover it from $GUEST_OUT_DIR with: $(sandbox_shell_hint)"
   sandbox_pull_branch
 
   return "$run_rc"
@@ -327,7 +500,7 @@ sandbox_preflight() {
   fi
 }
 
-sandbox_build_image() {
+lima_build_image() {
   echo ">>> Building worker VM image (slow on first run)"
   local out img=""
   out="$(nix build --no-link --print-out-paths "$PROJECT_ROOT#worker-vm-image")"
@@ -347,7 +520,7 @@ sandbox_build_image() {
   local stamp="$STATE_DIR/$INSTANCE.image"
   if [[ -f $stamp && "$(cat "$stamp")" != "$img" ]]; then
     echo ">>> Worker image changed; recreating VM"
-    sandbox_reset_vm
+    lima_reset_worker
   fi
   printf '%s\n' "$img" >"$stamp"
 
@@ -357,14 +530,14 @@ sandbox_build_image() {
   sed "s|__SANDBOX_VM_IMAGE__|$SANDBOX_VM_IMAGE|g" "$SANDBOX_LIMA_YAML" >"$RUNTIME_LIMA_YAML"
 }
 
-sandbox_reset_vm() {
+lima_reset_worker() {
   if limactl list -q 2>/dev/null | grep -qx "$INSTANCE"; then
     echo ">>> Deleting VM '$INSTANCE'"
     limactl delete --force "$INSTANCE"
   fi
 }
 
-sandbox_start_vm() {
+lima_start_vm() {
   if limactl list -q 2>/dev/null | grep -qx "$INSTANCE"; then
     if [[ "$(limactl list -f '{{.Status}}' "$INSTANCE" 2>/dev/null)" != "Running" ]]; then
       echo ">>> Starting VM '$INSTANCE'"
@@ -377,11 +550,11 @@ sandbox_start_vm() {
 }
 
 sandbox_git_ssh() {
-  GIT_SSH_COMMAND="ssh -F \"$HOME/.lima/$INSTANCE/ssh.config\"" git -C "$PROJECT_ROOT" "$@"
+  GIT_SSH_COMMAND="$(sandbox_git_ssh_command)" git -C "$PROJECT_ROOT" "$@"
 }
 
 sandbox_seed_project() {
-  echo ">>> Seeding repository into VM"
+  echo ">>> Seeding repository into worker"
   # HEAD is pointed at base so the clone below checks something out; a bare
   # repo otherwise defaults to a branch name nothing was pushed to.
   sandbox_ssh "
@@ -390,7 +563,7 @@ sandbox_seed_project() {
   "
 
   sandbox_git_ssh push -q --force \
-    "lima-$INSTANCE:$GUEST_PROJECT_DIR.git" "HEAD:refs/heads/base"
+    "$(sandbox_guest_url "$GUEST_PROJECT_DIR.git")" "HEAD:refs/heads/base"
 
   sandbox_ssh "test -d '$GUEST_PROJECT_DIR/.git'" ||
     sandbox_ssh "git clone -q '$GUEST_PROJECT_DIR.git' '$GUEST_PROJECT_DIR'"
@@ -443,7 +616,7 @@ sandbox_run_spike() {
   # code. Dying instead leaves the ending at RunNeverStarted, which is what
   # happened.
   sandbox_launch_spike "$label" "$task_file_rel" "$model" "$permission_mode" "$max_budget_usd" ||
-    sandbox_die "could not launch $label on $INSTANCE"
+    sandbox_die "could not launch $label on $ACCOUNT_WORKER"
   sandbox_wait_for_spike "$label"
 }
 
@@ -453,7 +626,8 @@ sandbox_run_spike() {
 # outside GUEST_OUT_DIR because the launcher clears that directory.
 sandbox_launch_spike() {
   local label="$1" task_file_rel="$2" model="$3" permission_mode="$4" max_budget_usd="$5"
-  echo ">>> Launching $label in VM (model: $model, mode: $permission_mode)"
+  local launch_rc=0
+  echo ">>> Launching $label on worker (model: $model, mode: $permission_mode)"
 
   # Checked explicitly, like the launch below it. The caller suppresses errexit
   # for this whole function, so a guest that could not be written to would
@@ -497,6 +671,10 @@ EOF
       IFS= read -r CLAUDE_CODE_OAUTH_TOKEN
       IFS= read -r BARBAROSA_PUSH_TOKEN || BARBAROSA_PUSH_TOKEN=''
       export CLAUDE_CODE_OAUTH_TOKEN BARBAROSA_PUSH_TOKEN
+      # Per label, for the same reason the guest paths are. Concurrent runs on
+      # one droplet are all root, so they would otherwise share /root/.claude
+      # and write its config, history and project entries over each other.
+      export CLAUDE_CONFIG_DIR='$GUEST_HOME/.claude-$label'
       rm -rf '$GUEST_OUT_DIR'
       mkdir -p '$GUEST_OUT_DIR'
       # setsid detaches into a new session, so the runner has no controlling
@@ -507,7 +685,14 @@ EOF
       # Long enough for setsid to fork; the wait loop tolerates it not having
       # started, so this only keeps the common case quiet.
       sleep 1
-    " || return $?
+    "
+  # ssh's status, not the pipeline's. The guest stops reading once it has both
+  # secrets, so printf can take SIGPIPE while ssh goes on to launch the job and
+  # exit 0 -- and under pipefail the pipeline would then report 141. Reading that
+  # as a failed launch would record RunNeverStarted for a job that is live on the
+  # worker, which is the one lie this account exists to prevent.
+  launch_rc="${PIPESTATUS[1]}"
+  [[ $launch_rc -eq 0 ]] || return "$launch_rc"
 
   # Recorded only once the guest has the job, so a launch that failed leaves
   # both of these unset and the run is accounted for as one that never
@@ -530,12 +715,18 @@ EOF
 sandbox_wait_for_spike() {
   local label="$1"
   local interval="${SANDBOX_POLL_INTERVAL:-10}"
-  local waited=0 code=""
+  local code=""
+  # Wall clock rather than the sum of the sleeps. Each poll is a round trip, and
+  # over the internet those add up to a figure the operator would read as the
+  # job's duration when it is only the part spent asleep.
+  local started_waiting waited=0
+  started_waiting="$(date +%s)"
 
   echo ">>> Waiting for $label (detached; polling every ${interval}s)"
 
   while true; do
     code="$(sandbox_ssh "cat '$GUEST_OUT_DIR/.exit_code' 2>/dev/null" 2>/dev/null || true)"
+    waited=$(($(date +%s) - started_waiting))
     if [[ $code =~ ^[0-9]+$ ]]; then
       echo ">>> $label finished after ${waited}s with exit code $code"
       return "$code"
@@ -546,17 +737,16 @@ sandbox_wait_for_spike() {
       # nothing next to a row whose ending contradicts its own detail. The job
       # is detached, so expiring here bounds the watching rather than the run.
       ACCOUNT_ENDING="WrapperStoppedWatching"
-      sandbox_die "job did not finish within ${SANDBOX_RUN_TIMEOUT}s; it may still be running. Inspect with: limactl shell $INSTANCE, and recover from $GUEST_OUT_DIR"
+      sandbox_die "job did not finish within ${SANDBOX_RUN_TIMEOUT}s; it may still be running. Inspect with: $(sandbox_shell_hint), and recover from $GUEST_OUT_DIR"
     fi
 
     sleep "$interval"
-    waited=$((waited + interval))
   done
 }
 
 sandbox_pull_capture() {
   local out_dir="$1"
-  echo ">>> Retrieving capture from VM"
+  echo ">>> Retrieving capture from worker"
 
   local staging
   staging="$(mktemp -d)"
@@ -585,11 +775,11 @@ sandbox_pull_branch() {
   local rc=0
   (
     flock 9
-    sandbox_git_ssh fetch -q "lima-$INSTANCE:$GUEST_PROJECT_DIR" "+$WORK_BRANCH:$WORK_BRANCH"
+    sandbox_git_ssh fetch -q "$(sandbox_guest_url "$GUEST_PROJECT_DIR")" "+$WORK_BRANCH:$WORK_BRANCH"
   ) 9>"$STATE_DIR/$PROJECT_NAME-fetch.lock" || rc=$?
 
   if [[ $rc -ne 0 ]]; then
-    echo "warning: could not fetch '$WORK_BRANCH' from the VM" >&2
+    echo "warning: could not fetch '$WORK_BRANCH' from the worker" >&2
     # ACCOUNT_COMMITS stays unset, so the account says the branch never came
     # back rather than that it came back empty. Those are different outcomes.
     return
