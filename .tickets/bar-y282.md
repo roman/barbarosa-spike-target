@@ -192,3 +192,26 @@ in the module.
 
 Untouched still: the dispatcher, and the lid. Every command in all three runs
 came from an awake laptop.
+
+**2026-08-15T23:21:17Z**
+
+The non-root blocker is fixed and proved on 2026-08-15. The image carries an
+unprivileged worker account in wheel, with passwordless sudo and trusted-user
+rights from the Nix daemon, which is what nixos-lima gives its guest; the
+wrapper connects as that account and checks the uid in the same probe that asks
+whether the guest is a worker at all. Evidence in
+docs/spikes/spk13-do-worker-boot-proof.md.
+
+Run spk13-02 on droplet 592703149 finished with exit code 0 after 74 seconds
+and the account recorded RunFinished with one commit. The branch came back
+carrying spk13-evidence.txt. That is a session dispatched to a machine that is
+not the laptop, doing what it was asked, with its work arriving here.
+
+Image 241283645 (nixos-worker-wheel-25.11.20260706.cd648d6) replaces 240833320,
+which was deleted: the old image could not run a session at all, so keeping it
+was paying to store a machine that cannot work.
+
+What is left on this ticket is no longer about the worker. The dispatcher still
+runs nowhere but this laptop, and every run so far was started by hand and
+watched by an awake machine, so the start time in every account row is this
+laptop's. A17 and RSK4 are where they were.

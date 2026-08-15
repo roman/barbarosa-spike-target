@@ -1,6 +1,6 @@
 ---
 id: bar-bwby
-status: in_progress
+status: closed
 deps: []
 links: []
 created: 2026-08-09T07:45:07Z
@@ -86,3 +86,23 @@ Still open, and the reason this stays in progress: no run has happened with
 nobody watching. The start time here falls while the laptop was awake and
 driving the wrapper, so it does not answer the question the account is the
 instrument for.
+
+**2026-08-15T23:21:18Z**
+
+Closing this against its own definition of done, each condition now having a
+run behind it rather than a test.
+
+One artifact says when the job started, why it stopped and whether it left
+commits: account.jsonl carries started_at, ending, exit_code and commits.
+Every field is the harness's -- the start time comes from the host clock and
+the commit count from rev-list, neither from the session's account of itself.
+The artifact exists for a run that failed and for one that produced nothing:
+spk13-01 recorded RunCrashed with exit code 1 and zero commits when the session
+was refused, and spk13-02 recorded RunFinished with one, from the same wrapper
+against the same task. Reading either takes one line of JSON and no transcript.
+
+An earlier note here said this stayed open until a run happened with nobody
+watching. That was wrong about which ticket owns it: an unattended run is what
+bar-y282 and bar-srbh exist to produce, and this ticket only ever had to make
+the record that would make such a run readable. The record works, and it worked
+first on the run that failed.
