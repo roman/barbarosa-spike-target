@@ -17,6 +17,7 @@
 `nix/devenvs/default.nix` — developer shell with Lima, jq, nil, qemu, and git hooks
 `nix/modules/nixos/worker.nix` — NixOS worker module, platform-neutral: claude-code, git, jq, ripgrep, flakes
 `nix/modules/nixos/worker-lima.nix` — the worker module plus nixos-lima's guest module
+`nix/modules/nixos/worker-digitalocean.nix` — the worker module plus the unprivileged account a droplet session runs as
 `nix/packages/spike-run/default.nix` — Nix package for spike-run.sh with runtime dependencies
 `nix/packages/spike-sandbox/default.nix` — Nix package: runs one spike task on a Lima VM or a DigitalOcean droplet
 `nix/packages/spike-report/default.nix` — Nix package for spike-report.sh

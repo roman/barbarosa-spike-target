@@ -535,7 +535,7 @@ assert_eq "lima addresses a guest path through its own ssh alias" \
   "$(provider_probe lima sandbox_guest_url /guest/project)"
 
 assert_eq "digitalocean addresses the same path at the droplet" \
-  "root@198.51.100.7:/guest/project" \
+  "worker@198.51.100.7:/guest/project" \
   "$(provider_probe digitalocean sandbox_guest_url /guest/project)"
 
 # An unset SANDBOX_PROVIDER has to keep meaning Lima. Every recorded spike run
@@ -582,8 +582,11 @@ assert_contains "and addresses lima's host alias" "lima-test-worker" "$lima_shel
 
 droplet_shell="$(provider_probe digitalocean sandbox_ssh whoami)"
 assert_contains "a droplet shell refuses a pty too" "-T" "$droplet_shell"
-assert_contains "and connects as root, the account DO installs the key for" \
-  "root@198.51.100.7" "$droplet_shell"
+# Never root: Claude Code refuses --dangerously-skip-permissions there, which
+# is what bypassPermissions asks for, so a session connected as root exits
+# before it can touch the repository.
+assert_contains "and connects as the unprivileged account, never as root" \
+  "worker@198.51.100.7" "$droplet_shell"
 assert_contains "and does not record the droplet's host key" \
   "UserKnownHostsFile=/dev/null" "$droplet_shell"
 assert_contains "and carries the command it was given" "whoami" "$droplet_shell"

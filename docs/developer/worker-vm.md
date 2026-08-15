@@ -43,14 +43,34 @@ refused rather than skipped under that provider: the flag promises a worker no
 earlier session has touched, and quietly returning a reused droplet would look
 exactly like a fresh one.
 
-Three things differ under a droplet and are worth knowing. The guest answers as
-`root` rather than as a suffixed Lima user, which is why the wrapper asks the
-guest for `$HOME` instead of computing it. The host key is neither pinned nor
-recorded, because a droplet gets a new one on every create and DigitalOcean
-recycles addresses between droplets; what stands in for host-key verification is
-that the address came from the DigitalOcean API over TLS.
+Several things differ under a droplet and are worth knowing.
 
-The third is why every guest path carries the run's label. Under Lima each label
+The session runs as `worker`, an unprivileged account
+`nix/modules/nixos/worker-digitalocean.nix` puts in the image. This is not a
+preference. Claude Code refuses `--dangerously-skip-permissions` when the user
+is root, `bypassPermissions` is what asks for that flag, and DigitalOcean's
+metadata service installs the account's SSH keys for root and nobody else — so
+without the account, a session on a droplet exits before it can touch the
+repository. The module gives `worker` the same keys from the same metadata, and
+the wrapper connects as it. Lima never needed this because its guest is already
+an ordinary user.
+
+That account has less than Lima's guest user does: nixos-lima puts its user in
+`wheel` with passwordless sudo and makes it a trusted Nix user, and `worker` is
+none of those. Nothing the wrapper does needs them — an untrusted user evaluates
+and builds through the daemon, and `nix.settings.experimental-features` is
+system-wide — but it does mean a task that reaches for `sudo` will pass under
+Lima and fail on a droplet.
+
+That user's home is `/home/worker` rather than a suffixed Lima home, which is
+why the wrapper asks the guest for `$HOME` instead of computing it.
+
+The host key is neither pinned nor recorded, because a droplet gets a new one on
+every create and DigitalOcean recycles addresses between droplets; what stands
+in for host-key verification is that the address came from the DigitalOcean API
+over TLS.
+
+Every guest path carries the run's label, and that is why. Under Lima each label
 gets its own VM, so the output directory, the runner script and the working tree
 could be fixed names and nothing collided. A droplet is shared between labels,
 and `spike-batch` launches them concurrently — so with fixed names a second run

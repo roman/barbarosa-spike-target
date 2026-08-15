@@ -9,7 +9,7 @@ let
     # which resizes the root disk and fetches the SSH key from the metadata
     # service.
     format = "do";
-    modules = [ (import ../modules/nixos/worker.nix inputs) ];
+    modules = [ (import ../modules/nixos/worker-digitalocean.nix inputs) ];
   };
 in
 lib.addMetaAttrs {

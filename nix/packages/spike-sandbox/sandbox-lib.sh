@@ -233,25 +233,32 @@ lima_prepare_worker() {
 # cannot fail that way, which is why the Lima side never needed them.
 DIGITALOCEAN_SSH_OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
 
+# Not root, which is who DigitalOcean installs the account's SSH keys for.
+# Claude Code refuses --dangerously-skip-permissions from root, and that flag is
+# what bypassPermissions asks for, so a session connected as root exits before
+# it can touch the repository. nix/modules/nixos/worker-digitalocean.nix creates
+# this account and gives it the same keys; the two names have to agree.
+DIGITALOCEAN_USER="worker"
+
 # -T for the reasons lima_ssh gives: no pty, so the token cannot be echoed into
 # the host's scrollback and the capture's tar stream is not translated.
 digitalocean_ssh() {
   # shellcheck disable=SC2086  # a fixed option list, deliberately word-split
-  ssh -T $DIGITALOCEAN_SSH_OPTS "root@$SANDBOX_DROPLET_IP" "$@"
+  ssh -T $DIGITALOCEAN_SSH_OPTS "$DIGITALOCEAN_USER@$SANDBOX_DROPLET_IP" "$@"
 }
 
 digitalocean_git_ssh_command() {
   printf 'ssh %s' "$DIGITALOCEAN_SSH_OPTS"
 }
 
-# root, because that is the account DigitalOcean's metadata service installs the
-# SSH key for and the image takes it from there.
+# The unprivileged account, which is also what git has to reach: the bare repo
+# and the working clone live in its home, not root's.
 digitalocean_guest_url() {
-  printf 'root@%s:%s' "$SANDBOX_DROPLET_IP" "$1"
+  printf '%s@%s:%s' "$DIGITALOCEAN_USER" "$SANDBOX_DROPLET_IP" "$1"
 }
 
 digitalocean_shell_hint() {
-  printf 'ssh root@%s' "$SANDBOX_DROPLET_IP"
+  printf 'ssh %s@%s' "$DIGITALOCEAN_USER" "$SANDBOX_DROPLET_IP"
 }
 
 # The address, because that is the whole of what identifies this worker. The
@@ -266,10 +273,18 @@ digitalocean_prepare_worker() {
   # Checked rather than assumed. Under Lima a worker that will not start fails
   # loudly at limactl; a droplet is an address that may answer nothing, or may
   # answer as a machine that is not a worker at all. Either way the first thing
-  # to notice would otherwise be a failed run minutes later. The commands named
-  # are what the runner needs before it can get off the ground.
-  digitalocean_ssh 'command -v nix git claude >/dev/null' ||
-    sandbox_die "root@$SANDBOX_DROPLET_IP did not answer as a barbarosa worker; check the droplet is running, holds your key, and booted the worker image"
+  # to notice would otherwise be a failed run minutes later.
+  #
+  # The uid is part of the probe because connecting as root is the failure that
+  # hides best: root's keys are the ones DigitalOcean installs, so the
+  # connection succeeds and everything works until Claude Code refuses
+  # bypassPermissions and the run dies with nothing to point at. Answering that
+  # here costs one guest command and names the real reason.
+  # Single quotes are intentional: the uid wanted is the guest's, so the
+  # substitution has to survive to the other end rather than run here.
+  # shellcheck disable=SC2016
+  digitalocean_ssh '[ "$(id -u)" -ne 0 ] && command -v nix git claude >/dev/null' ||
+    sandbox_die "$DIGITALOCEAN_USER@$SANDBOX_DROPLET_IP did not answer as an unprivileged barbarosa worker; check the droplet is running, booted the worker image, and holds your key for that account rather than only for root"
 }
 
 # Refused rather than skipped. --reset promises a worker no earlier session has
@@ -361,7 +376,8 @@ sandbox_main() {
   sandbox_prepare_worker
 
   # Asked rather than assumed, because it differs by provider: Lima appends a
-  # .linux or .darwin suffix to the guest home, and a droplet answers as root.
+  # .linux or .darwin suffix to the guest home, and a droplet answers with the
+  # home of the unprivileged account the session runs as.
   # Single quotes are intentional: $HOME must expand in the guest.
   # shellcheck disable=SC2016
   GUEST_HOME="$(sandbox_ssh 'echo $HOME')"
@@ -672,8 +688,9 @@ EOF
       IFS= read -r BARBAROSA_PUSH_TOKEN || BARBAROSA_PUSH_TOKEN=''
       export CLAUDE_CODE_OAUTH_TOKEN BARBAROSA_PUSH_TOKEN
       # Per label, for the same reason the guest paths are. Concurrent runs on
-      # one droplet are all root, so they would otherwise share /root/.claude
-      # and write its config, history and project entries over each other.
+      # one droplet share an account and therefore a home, so they would
+      # otherwise write one .claude directory's config, history and project
+      # entries over each other.
       export CLAUDE_CONFIG_DIR='$GUEST_HOME/.claude-$label'
       rm -rf '$GUEST_OUT_DIR'
       mkdir -p '$GUEST_OUT_DIR'
