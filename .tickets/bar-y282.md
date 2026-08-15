@@ -99,3 +99,30 @@ Decided 2026-08-09: both the dispatcher and the worker move to a DigitalOcean VM
 **2026-08-12T06:56:17Z**
 
 Worker half of the boot proof is done; evidence in docs/spikes/spk13-do-worker-boot-proof.md. The image boots on DigitalOcean: NixOS 25.11, claude-code 2.1.140, disk auto-resized from 7GB to 50GB, SSH key arrives from DO metadata. A headless claude -p returned on the first attempt, and a setsid-detached session finished on its own. spike-audit.sh run inside the guest while three claude processes held the token returned argv_hits 0 and disk_hits 0, matching the Lima result, so A8 survives the platform change for the subscription token. Timings: import 252s, droplet active after 30s, SSH reachable 44s after that, so 74s cold from nothing. Image is nixos-worker-25.11.20260706.cd648d6, DO id 240833320, sfo3. This answers one of the open questions above: the existing nixos-2505 custom image is not used as a base, a fresh 25.11 image is. Untouched by this run: the dispatcher, the closed lid, the account row, getting a branch back, the push credential (only the subscription token was audited, so half of A8 is still Lima-only), and a session running with write permissions rather than --permission-mode plan.
+
+**2026-08-15T06:26:32Z**
+
+The two worker images now share one module, which the Decided section
+above asked for and marked worker-do-image.nix provisional until. The
+Lima-specific import moved to nix/modules/nixos/worker-lima.nix, leaving
+nix/modules/nixos/worker.nix platform-neutral and imported by both images,
+which differ only in format. Verified stronger than a build: both images
+evaluate to the same store paths as before the change, so the DigitalOcean
+one is still the exact image proven to boot on 2026-08-12
+(apb3kwwdpgpi9fm5j74r6vs6bzdbqpg3-digital-ocean-image).
+
+The refactor also closed a latent bug the duplication had hidden. The
+DigitalOcean image never set system.stateVersion and was silently taking
+whichever release nixpkgs was current, matching the Lima worker's 25.11 only
+by coincidence; the next nixpkgs bump would have split them with no warning.
+It is now set in the shared module. The unfree predicate for claude-code
+moved there too, so adding an unfree package touches one file rather than
+three.
+
+Still open on this ticket, unchanged: the transport seam in sandbox-lib.sh
+is entirely Lima-shaped, droplet create and destroy is still done by hand,
+the dispatcher is untouched, and no run has happened with the lid closed.
+Also noted while working: nixos-generators warns on every eval that it is
+deprecated, having been upstreamed into nixpkgs as of 25.05. Switching would
+change the image store path and so cost a repeat of the boot proof, which is
+why it was left alone.
