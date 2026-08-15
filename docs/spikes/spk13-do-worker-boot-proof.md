@@ -281,6 +281,56 @@ default.
 The droplet was destroyed, and the destruction verified twice and then by a
 direct fetch returning 404.
 
+## The account that fixed it, on 2026-08-15
+
+The image gained an unprivileged `worker`, and the run that had died at its
+first instruction ran to the end.
+
+Image `241283645`, `nixos-worker-wheel-25.11.20260706.cd648d6`, 2.62 GB in
+sfo3. Droplet `592703149` at `164.92.102.77` answered as `worker` ten seconds
+after reporting active, which is the first thing worth having: DigitalOcean
+writes the account's keys to root and knows nothing about any other user, so a
+connection as `worker` means the module's own unit found the metadata and
+installed from it.
+
+```
+user=worker uid=1000 groups=users wheel
+home=/home/worker shell=/run/current-system/sw/bin/bash
+sudo without a password: yes
+nix trusted-user: trusted-users = root @wheel
+```
+
+The shell is a store path rather than the `/bin/bash` a default implies, which
+is the warning `useradd` gave when this was tried by hand and the reason the
+module names `pkgs.bashInteractive`. The wheel membership, the passwordless
+sudo and the trusted-user right are there because a worker is the containment
+and the account inside it is not: a session that wrecks its guest costs a
+droplet. Lima's guest has had all three since nixos-lima set it up, and a task
+that works on one worker has to work on the other.
+
+Then `spike-sandbox --label spk13-02`, the same task as before:
+
+```
+>>> spk13-02 finished after 74s with exit code 0
+>>> Ledger row appended to spikes/spk13/ledger.jsonl
+>>> 1 commit(s) on 'spike/spk13-02'
+```
+
+```json
+{"label":"spk13-02","worker":"digitalocean:164.92.102.77",
+ "branch":"spike/spk13-02","started_at":"2026-08-15T23:04:05Z",
+ "ended_at":"2026-08-15T23:05:20Z","ending":"RunFinished","exit_code":0,
+ "commits":1,"detail":null}
+```
+
+The branch carries `2cc5eb8 spike: evidence file`, adding `spk13-evidence.txt`
+containing the word `dispatched`. Three turns on sonnet. That is a session
+dispatched to a machine that is not this laptop, doing what it was asked, and
+its work arriving back here — the thing `bar-y282` was opened to find out about.
+
+The droplet was destroyed, and the destruction verified twice and then by a
+direct fetch returning 404.
+
 ## What this settles, and what it does not
 
 Settled by the boot run: the image boots, the toolchain is present, the disk
@@ -298,24 +348,25 @@ survives the connections it polls over, collects the capture, and writes an
 account row carrying the worker, the branch, the start, the ending and the exit
 code.
 
+Settled by the account run: a session dispatched to a droplet does the work and
+the work comes back. The image carries an unprivileged account with the reach
+Lima's guest has, the wrapper reaches it, and the account records a run that
+finished with a commit on its branch.
+
 Not settled:
 
-- **A session doing the work.** The image logs in as root and Claude Code
-  refuses `bypassPermissions` there, so no droplet has yet run a session that
-  could edit a file. A non-root user answers, and putting one in the image is
-  the next thing this spike needs.
-- **The dispatcher.** Nothing has run anywhere but this laptop. A17 is
-  untouched and RSK4 is exactly where it was.
-- **The lid.** Every command in all three runs came from an awake laptop over
-  an interactive connection.
+- **The dispatcher.** Every run so far was started by hand from this laptop.
+  A17 is untouched and RSK4 is exactly where it was.
+- **The lid.** Each of these runs was watched by an awake laptop over an
+  interactive connection. The start time in the account row is the wrapper's,
+  and the wrapper was this machine.
 - **The push credential against GitHub.** It is delivered without landing at
   rest, which is half of A8. Whether a ruleset refuses what it should refuse
   was settled separately in SPK6, on Lima, and nothing has re-checked it from a
   droplet.
 
-The first is the one that matters, and it is a smaller thing than it looks: the
-machinery around the session is done, and what is missing is the account the
-session runs as.
+Nothing on that list is about whether a worker can do the work. What remains is
+where the thing dispatching it lives, and whether either survives the lid.
 
 ## Reproducing it
 
@@ -332,6 +383,13 @@ doctl compute image create <name> --image-url "$URL" --region sfo3
 doctl compute droplet create <name> --image <image-id> --size s-1vcpu-2gb \
   --region sfo3 --ssh-keys <fingerprint> --wait
 ```
+
+Two things that cost time. `doctl compute image create` takes no `--format`, so
+the id has to be read from `image list-user` afterwards rather than captured
+from the create. And the flake carries no `awscli`; `nix shell nixpkgs#awscli2`
+supplies one, and `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in the
+environment keep the secrets out of argv just as the credentials file below
+does.
 
 The R2 credentials live in `~/.config/barbarosa/r2.account.id`,
 `r2.access.key` and `r2.secret.key`. They arrived world-readable and were
