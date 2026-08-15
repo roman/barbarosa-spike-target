@@ -19,10 +19,24 @@ in
   # at all -- it exits before it starts.
   users.users.${user} = {
     isNormalUser = true;
+    extraGroups = [ "wheel" ];
     # Named rather than left to default: NixOS keeps bash in the store, so the
     # /bin/bash a default implies does not exist on the guest.
     shell = pkgs.bashInteractive;
   };
+
+  # A session is unprivileged only in that it is not root. Inside the machine it
+  # can do as it likes, because the containment is the worker rather than the
+  # account -- a guest that survives a session wrecking it is the point of
+  # running one. These two lines plus wheel above are what nixos-lima gives its
+  # guest, and matching them is what keeps a task that works on one worker
+  # working on the other.
+  #
+  # Declared here rather than in the shared module because that module cannot
+  # name a user, and stating the policy beside a platform that already supplies
+  # its own would concatenate the two lists.
+  security.sudo.wheelNeedsPassword = false;
+  nix.settings.trusted-users = [ "@wheel" ];
 
   # DigitalOcean's own service writes the account's public keys to root and
   # stops there, so the same keys have to be given to the account the session
