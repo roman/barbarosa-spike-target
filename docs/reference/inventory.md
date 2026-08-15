@@ -73,3 +73,5 @@
 `nix/packages/worker-do-image.nix` — gzipped qcow2 NixOS image for a DigitalOcean worker droplet
 `docs/spikes/spk13-do-worker-boot-proof.md` — SPK13 evidence: the DigitalOcean image boots, runs a session, and holds the credential
 `docs/handoffs/2026-08-12-0059-worker-boots-on-digitalocean-and-the-night-becomes-a-run.md` — handoff: the worker boots on DigitalOcean, image hosting moved to R2, the night metaphor retired
+`docs/spikes/tasks/spk13-01.md` — task for the droplet dispatch runs: one throwaway commit
+`docs/handoffs/2026-08-15-1624-a-session-runs-on-a-droplet-and-the-account-closes.md` — handoff: the provider seam, a session proved on a droplet, the account closed
