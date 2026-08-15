@@ -160,3 +160,35 @@ creation is scripted. spike-batch still reasons about Lima only: its --count
 ceiling is justified by host memory and its interrupt message says limactl. And
 none of the digitalocean half has run against a real droplet -- it has two
 implementations behind the seam, but only the lima one has ever executed.
+
+**2026-08-15T22:10:37Z**
+
+The wrapper now dispatches to a droplet end to end, proved on 2026-08-15 with
+two runs against real machines; evidence in
+docs/spikes/spk13-do-worker-boot-proof.md. The transport run drove the
+provider's own functions: the reachability probe, the seeding push over SSH,
+the guest clone and branch, the capture tarred back, and a commit made on the
+worker returning on its branch. The dispatch run then exercised the wrapper's
+orchestration, which had never run outside Lima: the runner written to the
+guest, both secrets over stdin, the setsid detach, the marker polled for, and
+an account row carrying the worker, the branch, the start and the ending.
+
+It also closed two gaps the boot proof left open. The push credential reaches
+the guest as a name the helper expands rather than a value in .git/config,
+which was the half of A8 that had only held under Lima. And per-label guest
+paths were confirmed on the machine rather than inferred.
+
+The blocker this found is the next piece of work. Claude Code refuses
+bypassPermissions when the user is root, and root is who DigitalOcean's
+metadata service installs the SSH key for, so no droplet session can act on the
+repository yet. A user created by hand on the same droplet ran the same session
+under bypassPermissions and answered normally, so the fix is settled in shape:
+the worker module gains an account for sessions, DigitalOcean's key has to
+reach it rather than root alone, and digitalocean_ssh and digitalocean_guest_url
+stop naming root. That is a new image, so a build, an R2 upload and an import
+of roughly ten minutes. Note for whoever does it: useradd warned /bin/bash is
+missing, since NixOS keeps bash in the store, so the user's shell needs naming
+in the module.
+
+Untouched still: the dispatcher, and the lid. Every command in all three runs
+came from an awake laptop.

@@ -66,3 +66,23 @@ the line for release one. Minimal is the requirement, not a compromise.
 **2026-08-10T01:57:58Z**
 
 Built. spike-account.sh writes account.jsonl beside the ledger; spike-sandbox arms it from an EXIT trap so a run that never started still leaves a row. Endings: RunFinished, RunCrashed, RunNeverStarted, WrapperStoppedWatching. The last two are not on the events board and are recorded as owed a sticky in job-model-decisions.md. CapacityCeilingReached is not available to the account: the host sees an exit code, not a reason, so a ceiling and a crash both arrive as RunCrashed with the code kept verbatim. Reasoning is in docs/developer/account-of-a-run.md. Two known holes, both documented: SIGKILL cannot be trapped (--attach closes it), and --attach trusts whatever marker is on the worker, so attaching with no run in flight reports the previous one.
+
+**2026-08-15T22:10:37Z**
+
+The account was written by the harness for a run on a DigitalOcean droplet on
+2026-08-15, which is the first time it has recorded anything outside Lima. The
+row carried the label, the worker as digitalocean:143.198.139.74, the branch,
+a start time from the host clock, an end time, ending RunCrashed, exit code 1
+and a commit count of zero.
+
+That run failed for a reason of its own -- Claude Code refuses
+bypassPermissions as root -- and the account recorded the failure correctly
+rather than being confused by it, which is the property this ticket exists to
+get. The row also distinguished "the session committed nothing" from "the
+branch never came back", since the fetch succeeded and the count was taken
+rather than assumed.
+
+Still open, and the reason this stays in progress: no run has happened with
+nobody watching. The start time here falls while the laptop was awake and
+driving the wrapper, so it does not answer the question the account is the
+instrument for.
