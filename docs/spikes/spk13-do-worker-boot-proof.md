@@ -203,6 +203,84 @@ account row, because no subscription token was in the environment. Those are
 the paths that changed most recently, so they are the ones least covered by
 having run everything around them.
 
+## The dispatch, and what it found on 2026-08-15
+
+The wrapper can launch a job on a droplet, watch it, and account for it. The
+image cannot run one, because Claude Code refuses `bypassPermissions` when the
+user is root, and root is who DigitalOcean logs you in as.
+
+Droplet `592696428` at `143.198.139.74`, again an `s-1vcpu-2gb` in `sfo3` from
+image `240833320`, reachable 15 seconds after it reported active. The run was
+`spike-sandbox --label spk13-01 --model sonnet --permission-mode
+bypassPermissions --max-budget-usd 0.50`, against
+[the task](../spikes/tasks/spk13-01.md), which asks for one throwaway commit.
+
+Everything the wrapper does worked:
+
+```
+>>> Worker: digitalocean:143.198.139.74
+>>> Seeding repository into worker
+>>> Launching spk13-01 on worker (model: sonnet, mode: bypassPermissions)
+>>> Waiting for spk13-01 (detached; polling every 10s)
+>>> spk13-01 finished after 64s with exit code 1
+>>> Retrieving capture from worker
+>>> Ledger row appended to spikes/spk13/ledger.jsonl
+>>> Session committed nothing; branch 'spike/spk13-01' matches HEAD
+```
+
+and the row it wrote is the one `bar-bwby` exists to produce:
+
+```json
+{"label":"spk13-01","worker":"digitalocean:143.198.139.74",
+ "branch":"spike/spk13-01","started_at":"2026-08-15T22:05:55Z",
+ "ended_at":"2026-08-15T22:07:00Z","ending":"RunCrashed","exit_code":1,
+ "commits":0,"detail":null}
+```
+
+That is the whole of the orchestration: the runner written to the guest, both
+secrets piped over stdin, the `setsid` detach, the marker polled for over fresh
+connections, the capture tarred back, the branch fetched, and a row that says
+when the job started and how it ended. None of it had run outside Lima before,
+and the launch is the part that had changed most recently.
+
+**The session was refused before it did anything.** `stderr.log` in the capture
+holds one line:
+
+```
+--dangerously-skip-permissions cannot be used with root/sudo privileges for
+security reasons
+```
+
+`bypassPermissions` maps onto that flag, and Claude Code will not accept it from
+root. Lima never showed this because its guest is an ordinary user with a
+suffixed home; DigitalOcean's metadata service installs the SSH key for root, so
+every command in every run here has been root's. The refusal is immediate, which
+is why `row.json` carries no duration and no cost — the run drew nothing from
+the allowance.
+
+The fix is a non-root user, and that is checked rather than assumed. On the same
+droplet, a `worker` account created with `useradd` ran `claude -p` under
+`bypassPermissions` and answered:
+
+```
+ok
+```
+
+So the worker image needs a user for sessions to run as, and the DigitalOcean
+provider needs to reach the guest as that user rather than as root. That is
+image work: the module gains a user, and DigitalOcean's key has to reach it,
+since `digital-ocean-config.nix` puts it on root alone. A new image means a
+build, an upload to R2 and an import, which the reproduction steps below already
+cost about ten minutes.
+
+Worth keeping for whoever does it: `useradd` warned that `/bin/bash` is missing
+on the guest. NixOS puts bash in the store rather than at that path, so a user
+declared in the module needs its shell named properly instead of inheriting the
+default.
+
+The droplet was destroyed, and the destruction verified twice and then by a
+direct fetch returning 404.
+
 ## What this settles, and what it does not
 
 Settled by the boot run: the image boots, the toolchain is present, the disk
@@ -215,25 +293,29 @@ reaches one over SSH, a branch comes back from it, a capture comes back with
 it, the guest's credential helper holds the push token by name rather than by
 value, and concurrent labels do not share a path on the machine.
 
+Settled by the dispatch run: the wrapper launches a detached job on a droplet,
+survives the connections it polls over, collects the capture, and writes an
+account row carrying the worker, the branch, the start, the ending and the exit
+code.
+
 Not settled:
 
+- **A session doing the work.** The image logs in as root and Claude Code
+  refuses `bypassPermissions` there, so no droplet has yet run a session that
+  could edit a file. A non-root user answers, and putting one in the image is
+  the next thing this spike needs.
 - **The dispatcher.** Nothing has run anywhere but this laptop. A17 is
   untouched and RSK4 is exactly where it was.
-- **The lid.** Every command in both runs came from an awake laptop over an
-  interactive connection.
-- **The wrapper's own orchestration.** No detached job has been launched on a
-  droplet through `sandbox-lib.sh`, no marker polled for, and no account row
-  written, so `bar-bwby` stays in progress. Both runs stopped either side of
-  it: the boot run launched a session by hand, and the transport run drove
-  everything around the launch.
+- **The lid.** Every command in all three runs came from an awake laptop over
+  an interactive connection.
 - **The push credential against GitHub.** It is delivered without landing at
   rest, which is half of A8. Whether a ruleset refuses what it should refuse
   was settled separately in SPK6, on Lima, and nothing has re-checked it from a
   droplet.
 
-The third is the one most likely to surprise someone reading this as a broader
-pass than it is: everything a run does has now been exercised on a droplet
-except the part that decides whether the run happened.
+The first is the one that matters, and it is a smaller thing than it looks: the
+machinery around the session is done, and what is missing is the account the
+session runs as.
 
 ## Reproducing it
 
