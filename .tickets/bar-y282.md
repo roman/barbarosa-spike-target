@@ -126,3 +126,37 @@ Also noted while working: nixos-generators warns on every eval that it is
 deprecated, having been upstreamed into nixpkgs as of 25.05. Switching would
 change the image store path and so cost a repeat of the boot proof, which is
 why it was left alone.
+
+**2026-08-15T07:09:13Z**
+
+The transport seam is done. sandbox-lib.sh now asks a worker for a shell, a
+git transport, a URL for a path on it, an identity for the account, a recovery
+hint, and a lifecycle, and dispatches each to either lima or digitalocean via
+SANDBOX_PROVIDER. The droplet provider drives one that already exists, named by
+SANDBOX_DROPLET_IP. The suite went from 50 to 81 assertions.
+
+Widening from one worker per label to a shared droplet exposed state that had
+only ever been isolated by Lima giving each label its own VM. The output
+directory, the runner script, the guest working tree and the Claude config were
+fixed names; spike-batch launches labels concurrently, so on one droplet a
+second run would have cleared the first's output, overwritten the runner script
+its detached job was still reading, and checked out its own branch in the tree
+the first was editing -- with both wrappers then recording a success from
+whichever result arrived last. All four now carry the label. A second defect
+was already live under Lima: the launch pipeline runs under pipefail, so a
+printf that took SIGPIPE marked a launch as failed while the job ran on, which
+records RunNeverStarted over a live run. It now reads ssh's status through
+PIPESTATUS. The same SIGPIPE race made the test suite fail about one run in
+eight; it is 0 of 40 now.
+
+Not done, and known: the droplet connection is not host-key authenticated even
+though it carries both secrets, which wants a keypair injected through
+cloud-init user-data and pinned per run -- work for whoever automates droplet
+creation. Nothing removes per-label state from a droplet that outlives a run, so
+runs accumulate clones and out-dirs until one hits ENOSPC and is recorded as
+RunCrashed with a real exit code. digitalocean_worker_id records the address,
+which DigitalOcean recycles, so the droplet id would be a truer identity once
+creation is scripted. spike-batch still reasons about Lima only: its --count
+ceiling is justified by host memory and its interrupt message says limactl. And
+none of the digitalocean half has run against a real droplet -- it has two
+implementations behind the seam, but only the lima one has ever executed.
