@@ -15,7 +15,8 @@
 `scripts/spike-settle.sh` — polls the usage endpoint on an interval; records the series
 `nix/lib/lima.nix` — pins Lima with guest agents for sandbox and devenv
 `nix/devenvs/default.nix` — developer shell with Lima, jq, nil, qemu, and git hooks
-`nix/modules/nixos/worker.nix` — NixOS guest module: claude-code, git, jq, ripgrep, flakes
+`nix/modules/nixos/worker.nix` — NixOS worker module, platform-neutral: claude-code, git, jq, ripgrep, flakes
+`nix/modules/nixos/worker-lima.nix` — the worker module plus nixos-lima's guest module
 `nix/packages/spike-run/default.nix` — Nix package for spike-run.sh with runtime dependencies
 `nix/packages/spike-sandbox/default.nix` — Nix package: runs one spike task in a disposable Lima VM
 `nix/packages/spike-report/default.nix` — Nix package for spike-report.sh
@@ -24,7 +25,7 @@
 `nix/packages/spike-usage/default.nix` — Nix package for spike-usage.sh
 `nix/packages/spike-window/default.nix` — Nix package for spike-window.sh
 `nix/packages/spike-window-cache/default.nix` — Nix package for spike-window-cache.sh
-`nix/packages/worker-vm-image.nix` — builds the qcow2 NixOS image for worker VMs
+`nix/packages/worker-vm-image.nix` — builds the qcow2 NixOS image for Lima worker VMs
 `docs/handoffs/2026-07-25-1756-barbarosa-design-docs-and-spike-plan.md` — handoff: vision and risk docs written, S1 unblocked
 `docs/spikes/s1-burn-and-ceiling.md` — spike S1 protocol, results, and burn-and-ceiling analysis
 `docs/product-manager/risks-and-spikes.md` — live register: four risks (RSK1 settled), open assumptions A10–A17, spikes SPK7–SPK13
@@ -68,6 +69,6 @@
 `docs/spikes/spk6-push-credential.md` — SPK6 evidence: the credential audit and the six refused violations
 `docs/spikes/tasks/spk6-01.md` — task file: hold a session open while its credentials are audited (spk6-01)
 `docs/handoffs/2026-08-09-2201-blast-radius-settled-and-both-machines-leaving-the-laptop.md` — handoff: RSK1 settled, A8 and A9 closed, both machines moving to DigitalOcean
-`nix/packages/worker-do-image.nix` — provisional: gzipped qcow2 NixOS image for a DigitalOcean worker
+`nix/packages/worker-do-image.nix` — gzipped qcow2 NixOS image for a DigitalOcean worker droplet
 `docs/spikes/spk13-do-worker-boot-proof.md` — SPK13 evidence: the DigitalOcean image boots, runs a session, and holds the credential
 `docs/handoffs/2026-08-12-0059-worker-boots-on-digitalocean-and-the-night-becomes-a-run.md` — handoff: the worker boots on DigitalOcean, image hosting moved to R2, the night metaphor retired

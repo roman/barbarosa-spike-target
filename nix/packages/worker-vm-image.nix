@@ -2,16 +2,10 @@ inputs:
 { pkgs, lib }:
 
 let
-  guestPkgs = import inputs.nixpkgs {
-    inherit (pkgs.stdenv.hostPlatform) system;
-    config.allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) [ "claude-code" ];
-  };
-
   img = inputs.nixos-generators.nixosGenerate {
-    pkgs = guestPkgs;
+    inherit (pkgs.stdenv.hostPlatform) system;
     format = "qcow-efi";
-    specialArgs = { inherit inputs; };
-    modules = [ (import ../modules/nixos/worker.nix inputs) ];
+    modules = [ (import ../modules/nixos/worker-lima.nix inputs) ];
   };
 in
 lib.addMetaAttrs {
