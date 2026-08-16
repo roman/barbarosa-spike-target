@@ -140,9 +140,125 @@ Baking `spike-orchestrate` into the worker image removes it. That costs a new
 image, an upload, an import and a repeat of the boot proof — about ten minutes
 of machine time and a run to confirm it.
 
-## What has not been reviewed
+## The measurement dies with the droplet
 
-`code-critic` reviewed the queue design that was cut on 2026-08-16. Roughly half
-of what is on disk now is newer than that pass: the queue is gone, the launch
-path was rewritten twice, and four fixes went in after real runs. A second pass
-is running and its findings belong on this page when they land.
+An unattended run answers none of the questions the spike machinery exists to
+ask, and reports success while doing it.
+
+`orchestrate_push_account` builds its commit from one file, `account.jsonl`.
+That row carries the label, the ending, the exit code, the commit count, the
+branch and the worker. It carries no tokens, no `total_cost_usd`, and no window
+reading. `spike-run` writes all of those into `runs/<id>/row.json` beside
+`result.json`, `stderr.log`, `transcript.jsonl` and `ledger.jsonl`;
+`sandbox_pull_capture` brings the lot back to the orchestrator, and
+`orchestrate_retire` then deletes the machine holding it.
+
+So every question S1, SPK11 and SPK12 were built to answer — what did this cost,
+how much of the window did it burn — is unanswerable for any run that was not
+watched. This is the same shape as the lost branch above, one level up: the
+deliverable survives and the evidence about it does not.
+
+The fix is small. Build the account commit from the whole of `$OUT_DIR` with a
+temporary index rather than from one blob.
+
+## Nothing protects the orchestrator's own droplet
+
+`spike-sandbox` guards its worker with `trap sandbox_on_exit EXIT`.
+`spike-orchestrate` has no trap at all. Any exit after it writes its started
+marker — a signal, an out-of-memory kill on a 2 GB single-core box, an unguarded
+failure — leaves the orchestrator and its worker running, with the dispatch long
+gone and *"The laptop is done"* already printed.
+
+The entry above about an operator destroying the machine by hand is the
+deliberate case. This is the machine dying on its own, which nothing covers.
+
+`orchestrate_api` makes it worse by not retrying. A dropped connection makes
+`curl` report `000` and `orchestrate_retire` dies on it, writing its complaint
+to a log on the droplet it just failed to delete.
+
+## A long run loses everything it produced
+
+`SANDBOX_RUN_TIMEOUT` defaults to 7200 seconds. The push credential expires
+after 3600. A run that goes past the hour reaches `orchestrate_push_evidence`
+holding a dead token, the push fails, `orchestrate_main` swallows it with
+`|| true`, and the droplet carrying the branch, the ledger and the log is
+deleted anyway.
+
+`--collect` then shows nothing at all, and that run is indistinguishable from one
+that was never dispatched. The entry above frames the token's hour as a future
+constraint on queueing. It bounds runs today, at half the timeout the wrapper
+already permits.
+
+## Key handling on the paths that fail
+
+Three smaller things, all on the failure side where nobody looks.
+
+`--collect` removes every state directory whose droplet is not in the current
+listing. A dispatch that has created its key directory but whose `droplet create`
+has not yet returned matches that description, so a `--collect` in that window
+destroys the host key of a droplet about to exist — producing exactly the
+unverifiable machine this design added the state directory to prevent.
+
+The account-wide worker key is registered before the droplet is created, and
+every `dispatch_die` after that exits without deleting it or naming it.
+`dispatch_report_stale_keys` runs only after a dispatch has succeeded, so the
+failures that create the leak are the ones that never report it.
+
+The worker private key stays on the laptop for the life of the droplet, though
+nothing reads it after `dispatch_give_worker_key`. The host key has to survive
+that long. This one does not.
+
+## A lost branch still reports success
+
+`sandbox_pull_branch` warns and returns 0, so the run's exit status is 0 and
+`sandbox_record_ending` has already written `RunFinished`. The only surviving
+signal is `commits: null` rather than `0` — the distinction this page has already
+called accurate and unread.
+
+The cause of the lost branch is fixed. The shape that made it invisible is not.
+An ending of its own would put it in the field a reader actually looks at.
+
+## The suites contain assertions that cannot fail
+
+Naming these individually, because "the tests are weak" is not actionable and
+these are.
+
+The `ssh` stub in `dispatch-lib.test.sh` logs to `${STUB_SSH_LOG:-/dev/null}`,
+and no case sets `STUB_SSH_LOG`. Its comment claims the arguments are recorded.
+They go to `/dev/null`.
+
+The two assertions that look like they check the dispatcher pins its host key
+are checking the text of a help message. `dispatch_ssh` is stubbed wholesale, so
+nothing in that suite asserts the dispatcher's connection or its git push is
+pinned at all. The sandbox suite does assert this for its side; the dispatcher's
+pinning has no test.
+
+An `assert_excludes` for a secret runs on a path that dies before any connection
+opens, so it passes against a script that does nothing. Two more in
+`orchestrate-lib.test.sh` run against a file truncated three lines earlier, and
+an empty haystack passes every `assert_excludes` ever written. A `git` stub is
+set to print `3` and the case then asserts the value is `3`.
+
+Eight stub knobs in `dispatch-lib.test.sh` are never set by any case, and each
+one is a failure path whose message says the droplet is running and billing.
+
+What has no coverage at all: `dispatch_seed_project`, which is stubbed in every
+case and is the highest-value missing test, since it runs in the process holding
+all three tokens; `orchestrate_main` and `orchestrate_run_job`, which nothing
+calls, so the started marker's contract and the working-directory fix have no
+regression test; `droplet_pin_host_key`'s empty-key branch, which has six lines
+of comment and no assertion; and `droplet_find`'s full-scan `awk`, where a
+maintainer simplifying back to `{print; exit}` passes all 24 assertions and
+reintroduces the SIGPIPE bug the comment warns about.
+
+## Leftovers from the cut queue
+
+`spike-orchestrate`'s `meta.description` still says it runs queued jobs and
+deletes the droplet once the queue stays empty. There is no queue.
+
+Both packages carry runtime inputs nothing calls: `findutils`, `jq`, `openssh`
+and `util-linux` in `spike-orchestrate`, `findutils` and `util-linux` in
+`spike-dispatch`. `secret_check_line` takes a `name` argument it never uses.
+`droplet_await_gone` has one caller, reached only through `--reset`, which the
+dispatcher never uses — so the file header's claim that both callers need these
+primitives is true of four functions and not of that one.
