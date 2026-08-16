@@ -106,6 +106,14 @@ assert_eq "and nothing else" \
   "ssh_host_ed25519_key" \
   "$(jq -r 'keys | join(",")' "$key_dir/user-data.json")"
 
+# Which makes the user-data as much a secret as the key file itself. A
+# redirection creates its target at the ambient umask, and on most machines
+# that is world-readable.
+assert_eq "the user-data is no more readable than the key inside it" \
+  "600" "$(stat -c %a "$key_dir/user-data.json")"
+assert_eq "as ssh-keygen already ensures for the key" \
+  "600" "$(stat -c %a "$key_dir/host_key")"
+
 # --- droplet_pin_host_key ----------------------------------------------------
 
 declare -a ssh_options=()

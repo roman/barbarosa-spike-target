@@ -72,11 +72,23 @@ droplet_pin_host_key() {
 # because a private key in argv is the exposure spike-audit exists to detect on
 # the guest and is no better on this side.
 droplet_write_host_key() {
-  local dir="$1" name="$2"
+  local dir="$1" name="$2" rc=0
 
-  ssh-keygen -q -t ed25519 -N '' -C "$name" -f "$dir/host_key" || return 1
-  jq -n --rawfile key "$dir/host_key" \
-    '{ ssh_host_ed25519_key: $key }' >"$dir/user-data.json" || return 1
+  # The user-data carries the private half, so it is as much a secret as the key
+  # file ssh-keygen writes with 0600 of its own. A redirection creates its target
+  # at the ambient umask, which on most machines is world-readable; the directory
+  # above is the only thing that would have stopped anyone reading it.
+  local previous_umask
+  previous_umask="$(umask)"
+  umask 077
+
+  ssh-keygen -q -t ed25519 -N '' -C "$name" -f "$dir/host_key" || rc=1
+  [[ $rc -ne 0 ]] ||
+    jq -n --rawfile key "$dir/host_key" \
+      '{ ssh_host_ed25519_key: $key }' >"$dir/user-data.json" || rc=1
+
+  umask "$previous_umask"
+  return "$rc"
 }
 
 # Prints "<id> <address>" for the droplet with this name under this tag, and

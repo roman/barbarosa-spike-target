@@ -131,6 +131,13 @@ orchestrate_retire() {
 orchestrate_run_job() {
   local run_rc=0
 
+  # spike-sandbox takes the repository from `git rev-parse --show-toplevel`
+  # rather than from an argument, so it has to be run from inside one. The
+  # runner that starts this is detached from a shell sitting in the account's
+  # home, which is not a repository at all.
+  cd "$REPO_DIR" ||
+    orchestrate_die "$REPO_DIR is not there, and it is the repository the job runs against"
+
   orchestrate_log "running $LABEL"
   BARBAROSA_PUSH_TOKEN="$PUSH_TOKEN" \
     SANDBOX_PROVIDER=digitalocean \
