@@ -103,7 +103,14 @@ run_sandbox() {
       sandbox_prepare_worker() { :; }
     fi
     sandbox_pull_capture() { return "${STUB_CAPTURE_RC:-0}"; }
-    sandbox_pull_branch() { ACCOUNT_COMMITS="${STUB_COMMITS:-0}"; }
+    sandbox_pull_branch() {
+      ACCOUNT_COMMITS="${STUB_COMMITS:-0}"
+      # The branch fetch and the seeding push are the two largest transfers of
+      # a run and both go through this, so what git is told to use is worth
+      # recording. Taken here because it is the last thing to run, and so it
+      # sees whatever preparing the worker settled on.
+      [[ -z ${STUB_GIT_SSH_LOG:-} ]] || sandbox_git_ssh_command >"$STUB_GIT_SSH_LOG"
+    }
     sandbox_seed_project() { return "${STUB_SEED_RC:-0}"; }
 
     # The only collaborator stubbed on the paths under test, so the launch and
@@ -128,6 +135,15 @@ run_sandbox() {
       printf '%s\n' "$*" >>"${STUB_DOCTL_LOG:-/dev/null}"
       case "$*" in
         *"droplet create"*)
+          # The user-data holds the host key and is removed with the run, so a
+          # case that wants to read it has to take a copy as it goes past.
+          if [[ -n ${STUB_USERDATA_COPY:-} ]]; then
+            local args=("$@") i
+            for ((i = 0; i < ${#args[@]}; i++)); do
+              [[ ${args[i]} == --user-data-file ]] || continue
+              cp "${args[i + 1]}" "$STUB_USERDATA_COPY"
+            done
+          fi
           [[ -n ${STUB_CREATE_LEAVES_NOTHING:-} ]] || : >"$stub_created"
           return "${STUB_CREATE_RC:-0}"
           ;;
@@ -150,8 +166,21 @@ run_sandbox() {
 
     # The readiness probe reaches the droplet through the provider's own ssh
     # rather than through sandbox_ssh, so ssh itself is shadowed: without this a
-    # droplet case would open a connection to an address nobody owns.
-    ssh() { return "${STUB_PROBE_RC:-0}"; }
+    # droplet case would open a connection to an address nobody owns. Its
+    # arguments are what say whether the machine answering gets verified, so
+    # they are recorded rather than discarded.
+    ssh() {
+      # Joined into a plain string first: ${*##…} applies the removal to each
+      # argument in turn rather than to the whole command line.
+      local invocation="$*"
+      printf '%s\n' "$invocation" >>"${STUB_SSH_LOG:-/dev/null}"
+      if [[ -n ${STUB_KNOWN_HOSTS_COPY:-} && $invocation == *UserKnownHostsFile=* ]]; then
+        local known_hosts="${invocation##*UserKnownHostsFile=}"
+        known_hosts="${known_hosts%% *}"
+        [[ $known_hosts == /dev/null ]] || cp "$known_hosts" "$STUB_KNOWN_HOSTS_COPY"
+      fi
+      return "${STUB_PROBE_RC:-0}"
+    }
 
     sandbox_ssh() {
       # Order matters: the launch command names the runner script too, so the
@@ -597,10 +626,12 @@ assert_contains "git reaches a lima guest through lima's ssh config" \
   ".lima/test-worker/ssh.config" \
   "$(provider_probe lima sandbox_git_ssh_command)"
 
-# A droplet gets a new host key on every create and its address is recycled
-# between droplets, so pinning the key is not possible and writing it to the
-# operator's known_hosts would break the next droplet that reuses the address.
-assert_contains "a droplet's host key does not reach the operator's known_hosts" \
+# provider_probe names a droplet by address, which is the operator's-droplet
+# case: its host key is one this wrapper never chose, so there is nothing to
+# check against and nothing worth writing to their known_hosts either -- the
+# address will belong to a different machine soon enough. The pinned case is
+# further down, where a droplet is created.
+assert_contains "the operator's droplet is reached without recording its host key" \
   "UserKnownHostsFile=/dev/null" \
   "$(provider_probe digitalocean sandbox_git_ssh_command)"
 
@@ -617,8 +648,7 @@ assert_contains "a stranded droplet run is recovered over ssh" \
 # The shell is the one operation that carries both secrets, so what it invokes
 # matters more than the four printf operations above. Asserted on argv rather
 # than trusted, because every property here is a bare ssh flag that would fail
-# silently: a pty would echo the token into the host's scrollback, a recorded
-# host key would refuse the next droplet to reuse the address, and the wrong
+# silently: a pty would echo the token into the host's scrollback, and the wrong
 # user would land the run somewhere it has no business being.
 lima_shell="$(provider_probe lima sandbox_ssh whoami)"
 assert_contains "a lima shell refuses a pty" "-T" "$lima_shell"
@@ -633,7 +663,7 @@ assert_contains "a droplet shell refuses a pty too" "-T" "$droplet_shell"
 # before it can touch the repository.
 assert_contains "and connects as the unprivileged account, never as root" \
   "worker@198.51.100.7" "$droplet_shell"
-assert_contains "and does not record the droplet's host key" \
+assert_contains "and does not record the operator's droplet's host key" \
   "UserKnownHostsFile=/dev/null" "$droplet_shell"
 assert_contains "and carries the command it was given" "whoami" "$droplet_shell"
 
@@ -876,6 +906,89 @@ run_sandbox_droplet --label acct-nokeepname --out-dir "$out_dir" --attach || tru
 assert_contains "and the refusal names the flag that was typed" "--attach" \
   "$(jq -r .detail <"$out_dir/account.jsonl")"
 rm -rf "$out_dir"
+
+# --- Verifying the droplet that answers -------------------------------------
+#
+# That connection carries both of the run's secrets, and nothing on it proved
+# the machine answering was the one that had been created. A droplet generates
+# its own host key on first boot and DigitalOcean offers no way to read it: no
+# console output, and the only channel to the machine is the connection being
+# verified. So the wrapper generates the key and hands it over at create.
+
+out_dir="$(mktemp -d)"
+doctl_log="$(mktemp)"
+ssh_log="$(mktemp)"
+git_ssh_log="$(mktemp)"
+userdata="$(mktemp)"
+known_hosts="$(mktemp)"
+STUB_DOCTL_LOG="$doctl_log" STUB_SSH_LOG="$ssh_log" STUB_GIT_SSH_LOG="$git_ssh_log" \
+  STUB_USERDATA_COPY="$userdata" STUB_KNOWN_HOSTS_COPY="$known_hosts" \
+  STUB_EXIT_CODE=0 \
+  run_sandbox_droplet --label acct-hostkey --out-dir "$out_dir" || true
+calls="$(cat "$doctl_log")"
+probe="$(cat "$ssh_log")"
+
+assert_contains "a droplet is created carrying user-data" "--user-data-file" "$calls"
+assert_contains "which holds a host key the wrapper generated" "BEGIN OPENSSH PRIVATE KEY" \
+  "$(jq -r '.ssh_host_ed25519_key' "$userdata")"
+# It reaches doctl as a path. A private key in argv is the exposure
+# spike-audit exists to detect on the guest, and it is no better on this side.
+assert_excludes "and never as a value in the create command" "PRIVATE KEY" "$calls"
+
+assert_contains "connections to that droplet verify its host key" \
+  "StrictHostKeyChecking=yes" "$probe"
+assert_excludes "rather than accepting whatever answers" "StrictHostKeyChecking=no" "$probe"
+# The image carries one host key of one type, so an offer of any other type is
+# a machine that is not the one that was created.
+assert_contains "and will accept only the type that was pinned" \
+  "HostKeyAlgorithms=ssh-ed25519" "$probe"
+# A pin that also accepts anything in /etc/ssh/ssh_known_hosts is not a pin.
+assert_contains "and consults no host keys but the pinned one" \
+  "GlobalKnownHostsFile=/dev/null" "$probe"
+
+# The two halves have to be the same key. Asserting each on its own would pass
+# on a known_hosts holding the previous run's public key, which is the mistake
+# worth catching: it fails closed, so it looks like a broken droplet.
+assert_contains "the pinned key is bound to the droplet's address" \
+  "198.51.100.9 ssh-ed25519 " "$(cat "$known_hosts")"
+sent_key="$(mktemp)"
+chmod 600 "$sent_key"
+jq -r '.ssh_host_ed25519_key' "$userdata" >"$sent_key"
+# Type and key alone on both sides: ssh-keygen carries the comment through from
+# the private key, and known_hosts has no comment to carry.
+assert_eq "and is derived from the key the droplet was given" \
+  "$(ssh-keygen -y -f "$sent_key" | awk '{print $1, $2}')" \
+  "$(awk '{print $2, $3}' "$known_hosts")"
+rm -f "$sent_key"
+
+# git carries the repository in and the branch out, so it has to be held to the
+# same key. Nothing about the pin protects the run if the largest transfers of
+# it go over an unverified connection.
+git_ssh="$(cat "$git_ssh_log")"
+assert_contains "git is held to the pinned key too" "StrictHostKeyChecking=yes" "$git_ssh"
+assert_excludes "rather than the unverified default" "StrictHostKeyChecking=no" "$git_ssh"
+
+# The key is the droplet's identity, and the droplet is gone.
+key_dir="$(sed -n 's/.*UserKnownHostsFile=\([^ ]*\).*/\1/p' "$ssh_log" | head -1)"
+key_dir="${key_dir%/known_hosts}"
+if [[ -z $key_dir ]]; then
+  _fail "the key material does not outlive the run" "a pinned known_hosts path" "none logged"
+else
+  assert_eq "and the key material does not outlive the run" "gone" \
+    "$([[ -e $key_dir ]] && echo "$key_dir" || echo gone)"
+fi
+rm -f "$doctl_log" "$ssh_log" "$git_ssh_log" "$userdata" "$known_hosts"; rm -rf "$out_dir"
+
+# A droplet the operator created has a host key this wrapper never saw. There is
+# nothing to check it against, and pretending otherwise would refuse every
+# connection to a machine that is doing nothing wrong.
+out_dir="$(mktemp -d)"
+ssh_log="$(mktemp)"
+STUB_SSH_LOG="$ssh_log" STUB_EXIT_CODE=0 SANDBOX_DROPLET_IP=198.51.100.7 \
+  run_sandbox_droplet --label acct-givenkey --out-dir "$out_dir" || true
+assert_contains "the operator's droplet is reached without a pinned key" \
+  "StrictHostKeyChecking=no" "$(cat "$ssh_log")"
+rm -f "$ssh_log"; rm -rf "$out_dir"
 
 # --reset promises a worker no earlier session has touched, and the one thing
 # that can break that promise is a droplet a killed wrapper left running under

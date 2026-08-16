@@ -152,6 +152,9 @@ sandbox_on_exit() {
   # does not exist, and the run's exit status would become the shell's
   # complaint about it rather than the refusal the caller is owed.
   [[ -z ${OWNED_WORKER:-} ]] || sandbox_destroy_worker
+  # A host key is a secret with nothing left to protect once the machine it
+  # identified is gone.
+  [[ -z ${RUNTIME_HOST_KEY_DIR:-} ]] || rm -rf "$RUNTIME_HOST_KEY_DIR"
 }
 
 sandbox_write_account_row() {
@@ -289,20 +292,31 @@ lima_destroy_worker() { :; }
 # SANDBOX_DROPLET_IP to drive one that already exists instead; the wrapper then
 # neither creates nor destroys anything, because that droplet is the operator's.
 
-# This connection is not host-key authenticated, and it carries both secrets.
-# Say that plainly rather than argue it away: a droplet gets a new host key
-# whenever one is created and DigitalOcean recycles addresses between droplets,
-# so there is nothing to pin and recording a key would make the next droplet
-# reusing the address look like an attack. Nothing here verifies that the
-# machine answering is the one that was created. Closing it needs a host keypair
-# injected through cloud-init user-data and pinned in a per-run known_hosts
-# file, which is work for whoever automates droplet creation.
-#
 # The timeouts are not tuning. Without them a droplet that stops answering
 # blocks the poll loop inside ssh, so SANDBOX_RUN_TIMEOUT is never reached, no
 # account row is written, and a batch waits on it forever. Lima over loopback
 # cannot fail that way, which is why the Lima side never needed them.
-DIGITALOCEAN_SSH_OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
+DIGITALOCEAN_SSH_COMMON="-o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
+
+# How the machine answering is established, which depends on whether this
+# wrapper is the one that made it. A droplet the operator created has a host key
+# nobody here has seen: DigitalOcean exposes no console output, so there is
+# nothing to read the fingerprint from, and refusing to connect on that basis
+# would refuse a machine doing nothing wrong. That connection carries both of
+# the run's secrets and nothing proves who is on the other end of it.
+#
+# digitalocean_pin_host_key replaces this for a droplet the wrapper created,
+# which it can check because it chose the key.
+#
+# An array rather than a string, because its two consumers need opposite
+# things: ssh takes the options as arguments, and git takes them as a line for
+# `sh -c`. A pinned known_hosts lives under TMPDIR, so one of the values is a
+# path this wrapper does not choose.
+DIGITALOCEAN_SSH_VERIFY=(
+  -o StrictHostKeyChecking=no
+  -o UserKnownHostsFile=/dev/null
+  -o GlobalKnownHostsFile=/dev/null
+)
 
 # Not root, which is who DigitalOcean installs the account's SSH keys for.
 # Claude Code refuses --dangerously-skip-permissions from root, and that flag is
@@ -338,11 +352,17 @@ DIGITALOCEAN_DROPLET_ID=""
 # the host's scrollback and the capture's tar stream is not translated.
 digitalocean_ssh() {
   # shellcheck disable=SC2086  # a fixed option list, deliberately word-split
-  ssh -T $DIGITALOCEAN_SSH_OPTS "$DIGITALOCEAN_USER@$SANDBOX_DROPLET_IP" "$@"
+  ssh -T $DIGITALOCEAN_SSH_COMMON "${DIGITALOCEAN_SSH_VERIFY[@]}" \
+    "$DIGITALOCEAN_USER@$SANDBOX_DROPLET_IP" "$@"
 }
 
+# git reaches the droplet the same way the shell does, pinned key included:
+# seeding and the branch fetch travel this one, and they are the two largest
+# transfers of the run. %q because git hands the result to `sh -c`, which would
+# otherwise split a known_hosts path on a space in TMPDIR.
 digitalocean_git_ssh_command() {
-  printf 'ssh %s' "$DIGITALOCEAN_SSH_OPTS"
+  printf 'ssh %s' "$DIGITALOCEAN_SSH_COMMON"
+  printf ' %q' "${DIGITALOCEAN_SSH_VERIFY[@]}"
 }
 
 # The unprivileged account, which is also what git has to reach: the bare repo
@@ -374,6 +394,9 @@ digitalocean_prepare_worker() {
   # An operator's droplet is expected to be answering already, so a probe that
   # fails says so at once rather than waiting out a boot that is not happening.
   if [[ -n ${SANDBOX_DROPLET_IP:-} ]]; then
+    # Said out loud, because every other hazard in this wrapper is. The run's
+    # two secrets cross a connection to a machine nothing here can identify.
+    echo ">>> Host key unverified: this droplet's key was not chosen here"
     digitalocean_probe_worker ||
       sandbox_die "$DIGITALOCEAN_USER@$SANDBOX_DROPLET_IP did not answer as an unprivileged barbarosa worker; check the droplet is running, booted the worker image, and holds your key for that account rather than only for root"
     return 0
@@ -410,6 +433,8 @@ digitalocean_create_worker() {
   [[ -z $leftover ]] ||
     sandbox_die "a droplet named '$INSTANCE' is already running (id ${leftover%% *}), left by an earlier run. Remove it with --reset, destroy it with \`doctl compute droplet delete ${leftover%% *} --force\`, or point SANDBOX_DROPLET_IP at it to use it"
 
+  digitalocean_make_host_key
+
   echo ">>> Creating droplet '$INSTANCE' ($DIGITALOCEAN_SIZE in $DIGITALOCEAN_REGION)"
   local create_rc=0
   doctl compute droplet create "$INSTANCE" \
@@ -418,6 +443,7 @@ digitalocean_create_worker() {
     --region "$DIGITALOCEAN_REGION" \
     --ssh-keys "$SANDBOX_DROPLET_SSH_KEYS" \
     --tag-name "$DIGITALOCEAN_TAG" \
+    --user-data-file "$RUNTIME_HOST_KEY_DIR/user-data.json" \
     --wait >/dev/null || create_rc=$?
 
   # Read back from a listing rather than taken from the create's own output, and
@@ -445,7 +471,53 @@ digitalocean_create_worker() {
     sandbox_die "droplet $id has no public address"
 
   SANDBOX_DROPLET_IP="$address"
+  digitalocean_pin_host_key
   echo ">>> Droplet $id is up at $address"
+}
+
+# The creator chooses the droplet's host key, because nothing else can tell it
+# what the droplet would have chosen: DigitalOcean publishes no console output,
+# and the only channel to the machine is the connection the key exists to
+# verify. worker-digitalocean.nix installs this before sshd starts.
+#
+# One key per run, thrown away with the droplet. A key shared between droplets
+# would be worse than none, because one compromised worker could then answer for
+# every later one.
+digitalocean_make_host_key() {
+  # 0700 by mktemp, and removed by the exit handler. The private key is on this
+  # disk for the length of one run, which is the same bargain the temporary Lima
+  # config makes and for the same reason: doctl reads a file.
+  RUNTIME_HOST_KEY_DIR="$(mktemp -d)"
+  ssh-keygen -q -t ed25519 -N '' -C "$INSTANCE" -f "$RUNTIME_HOST_KEY_DIR/host_key" ||
+    sandbox_die "could not generate a host key for the droplet"
+
+  # JSON because the guest reads it with jq, and a file rather than a flag
+  # because a private key in argv is the exposure spike-audit exists to detect
+  # on the guest and is no better on this side.
+  jq -n --rawfile key "$RUNTIME_HOST_KEY_DIR/host_key" \
+    '{ ssh_host_ed25519_key: $key }' >"$RUNTIME_HOST_KEY_DIR/user-data.json" ||
+    sandbox_die "could not write the droplet's user-data"
+}
+
+digitalocean_pin_host_key() {
+  local known_hosts="$RUNTIME_HOST_KEY_DIR/known_hosts"
+  printf '%s %s\n' "$SANDBOX_DROPLET_IP" \
+    "$(cat "$RUNTIME_HOST_KEY_DIR/host_key.pub")" >"$known_hosts"
+
+  # Written for this run alone rather than into the operator's known_hosts,
+  # which DigitalOcean's address recycling would turn into a file that refuses
+  # the next droplet to reuse the address. The system-wide file is emptied for
+  # the connection too, since a pin that also accepts anything in
+  # /etc/ssh/ssh_known_hosts is not a pin.
+  #
+  # One algorithm, because the image carries one host key of one type: an offer
+  # of any other is a machine that is not the one that was created.
+  DIGITALOCEAN_SSH_VERIFY=(
+    -o StrictHostKeyChecking=yes
+    -o "UserKnownHostsFile=$known_hosts"
+    -o GlobalKnownHostsFile=/dev/null
+    -o HostKeyAlgorithms=ssh-ed25519
+  )
 }
 
 # Prints "<id> <address>" for the droplet this run would use, and nothing when
@@ -471,7 +543,7 @@ digitalocean_await_worker() {
       # Shown this once, because why a droplet never answered is in ssh's
       # message and nowhere else.
       digitalocean_probe_worker || true
-      sandbox_die "droplet $DIGITALOCEAN_DROPLET_ID did not answer as a worker within ${DIGITALOCEAN_BOOT_TIMEOUT}s; it booted something other than the worker image, or the keys never reached the $DIGITALOCEAN_USER account"
+      sandbox_die "droplet $DIGITALOCEAN_DROPLET_ID did not answer as a worker within ${DIGITALOCEAN_BOOT_TIMEOUT}s; it presented a host key other than the one it was given, or booted something other than the worker image, or never gave the $DIGITALOCEAN_USER account the keys"
     fi
     sleep 5
   done

@@ -1,7 +1,7 @@
 # SPK13 — the DigitalOcean worker boots
 
-**Status:** the worker and its lifecycle are proven · runs 2026-08-12 and 2026-08-15
-**Image:** `nixos-worker-wheel-25.11.20260706.cd648d6`, DO image id 241283645, sfo3
+**Status:** the worker, its lifecycle and its identity are proven · runs 2026-08-12 and 2026-08-15
+**Image:** `nixos-worker-hostkey2-25.11.20260706.cd648d6`, DO image id 241333869, sfo3
 **Droplets:** `s-1vcpu-2gb` in sfo3; every one created was destroyed, and each destruction verified
 **Image host:** Cloudflare R2, `s3://barbarosa-images` (DO Spaces retired)
 
@@ -397,6 +397,111 @@ Both droplets that a wrapper created were gone at the end of their run, verified
 by a listing that returned nothing under the tag and by direct fetches returning
 404.
 
+## The droplet proves who it is, on 2026-08-15
+
+Everything above ran over a connection that verified nothing. `spike-sandbox`
+connected with `StrictHostKeyChecking=no` and `UserKnownHostsFile=/dev/null`,
+and that connection carries the subscription token and the push credential. The
+wrapper knew the droplet had let it in. It did not know the droplet was the one
+it had created.
+
+That was not laziness. A machine generates its host key on first boot, and
+DigitalOcean gives the creator no way to learn it — there is no console-output
+API to read a fingerprint from, and the only channel to the droplet is the
+connection the key would be verifying. Trust on first use was the whole of what
+was available.
+
+Creating the droplet from a script changes what is available, because the
+creator can choose the key instead of discovering it. The wrapper now generates
+an ed25519 keypair per run, passes the private half in the droplet's user-data,
+writes the public half into a `known_hosts` for that run alone, and connects
+with `StrictHostKeyChecking=yes` and `HostKeyAlgorithms=ssh-ed25519`. The image
+carries one host key of one type, so there is no second key for sshd to offer
+instead. `git` gets the same options, which matters more than it sounds: the
+seeding push and the branch fetch are the two largest transfers of a run.
+
+### The unit lost a race it had no ordering against
+
+The first image, `241333307`, failed every connection. Droplet `592742345`
+presented `SHA256:0OOCWBI1o/DUA08jj5KhFniTXGjtytRXl70rOpvB5uI` where
+`SHA256:NHuhdy+X1jxXLipccxheE5HkIZKnicbyywryuHk+ft4` had been injected, and the
+journal on the machine says why:
+
+```
+sshd-keygen.service                     inactive (dead) since 03:41:48
+digitalocean-worker-host-key.service    condition unmet at 03:41:55
+  └─ ConditionPathExists=!/etc/ssh/ssh_host_ed25519_key was not met
+```
+
+The unit was ordered `Before=sshd.service`. So is `sshd-keygen.service`, and
+nothing ordered the two against each other. That race is not close: `sshd-keygen`
+runs a local `ssh-keygen` with no dependencies at all, while this unit waits on
+`digitalocean-metadata.service` to fetch over the network first. It loses by
+seven seconds, every time.
+
+What makes it worth writing down is the shape of the failure rather than the
+race. The `ConditionPathExists` guard exists so a reboot does not overwrite the
+key — and it turned the lost race into a *skip*. Systemd recorded the unit as
+satisfied, `Before=sshd.service` was met, sshd came up serving a key nobody had
+chosen, and nothing in the journal said a key had been rejected. From the
+laptop it looked like a droplet that would not answer: the probe failed for the
+full timeout and the run died having created and destroyed a machine without
+using it.
+
+Adding `sshd-keygen.service` to the `Before` list is the fix. Ordering is all
+that is needed, because `sshd-keygen` re-checks the file inside its own script,
+so a droplet whose user-data carries no key still gets one and the image stays
+usable when created by hand.
+
+Two things were settled on the failing droplet rather than reasoned about. The
+user-data arrived intact — `jq -r '.user_data | fromjson | .ssh_host_ed25519_key'`
+returned the key on the machine — so the JSON round trip was never the problem.
+And sshd serves a host key with no `.pub` file beside it: moving the file away
+and restarting sshd changed nothing, which removed a second file from the unit
+and with it a second way to fail silently.
+
+### The run
+
+Image `241333869`, `nixos-worker-hostkey2-25.11.20260706.cd648d6`. Droplet
+`592745701` at `64.23.164.70`, `spk13-05`:
+
+```
+>>> Droplet 592745701 is up at 64.23.164.70
+>>> Worker ready after 16s
+>>> spk13-05 finished after 74s with exit code 0
+>>> 1 commit(s) on 'spike/spk13-05'
+>>> Destroying droplet 592745701
+```
+
+```json
+{"label":"spk13-05","worker":"digitalocean:592745701",
+ "branch":"spike/spk13-05","started_at":"2026-08-16T04:06:43Z",
+ "ended_at":"2026-08-16T04:07:58Z","ending":"RunFinished","exit_code":0,
+ "commits":1,"detail":null}
+```
+
+Connecting at all is the proof. Under `StrictHostKeyChecking=yes` a key that
+does not match refuses the connection, which is exactly what the first image
+did for ten minutes. Every connection of this run — the probe, the seeding push,
+the launch carrying both secrets, each poll, the capture, the branch fetch — was
+checked against a key generated on this laptop two minutes earlier. The droplet
+was destroyed and the destruction confirmed by a fetch returning 404, and no key
+material was left in `/tmp`.
+
+### What the tests could not tell us
+
+The suite was green at 125 assertions while the image could not boot into a
+usable state. It stubs `ssh` and `doctl` and never builds a machine, so the half
+of this change that lives in a NixOS module has no coverage at all — and the
+defect was entirely in that half.
+
+That is a real gap rather than an oversight to apologise for: `nixosTest` would
+close it, and nothing in this repository builds one yet. Until it does, the
+image half is proven on a droplet or not at all. The assertions added here pin
+what the wrapper sends — that the key in the user-data and the key in
+`known_hosts` are the same key, that `git` is held to the pin as well as the
+shell, and that the private key reaches `doctl` as a path and never as a value.
+
 ## What this settles, and what it does not
 
 Settled by the boot run: the image boots, the toolchain is present, the disk
@@ -423,6 +528,10 @@ Settled by the lifecycle runs: no step of a run is done by hand any more. The
 wrapper creates the droplet, waits for it to answer, runs on it, destroys it,
 and clears one an earlier run left behind. The account names the droplet by id
 rather than by an address DigitalOcean will reuse.
+
+Settled by the host-key run: the machine that answers is the machine that was
+created. Both secrets now cross a connection checked against a key this laptop
+generated, and so does the repository.
 
 Not settled:
 

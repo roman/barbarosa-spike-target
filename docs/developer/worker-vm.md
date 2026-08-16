@@ -86,10 +86,25 @@ provider instead of passing under Lima and failing on a droplet.
 That user's home is `/home/worker` rather than a suffixed Lima home, which is
 why the wrapper asks the guest for `$HOME` instead of computing it.
 
-The host key is neither pinned nor recorded, because a droplet gets a new one on
-every create and DigitalOcean recycles addresses between droplets; what stands
-in for host-key verification is that the address came from the DigitalOcean API
-over TLS.
+The droplet's host key is chosen by the wrapper rather than by the droplet. A
+machine normally generates its own on first boot, and DigitalOcean gives the
+creator no way to learn it — there is no console output to read a fingerprint
+from, and the only channel to the machine is the connection the key exists to
+verify. So the wrapper generates an ed25519 keypair per run, passes the private
+half in the droplet's user-data, and writes the public half into a `known_hosts`
+used by that run alone. `worker-digitalocean.nix` installs it before sshd
+starts, and the image carries no second host key of another type for sshd to
+offer instead.
+
+This matters because that connection carries both of the run's secrets. Without
+it nothing proved the machine answering was the one that had been created.
+
+Two consequences worth knowing. The key sits in the droplet's metadata, readable
+unauthenticated by anything on the machine; that costs nothing here, since the
+session holds passwordless sudo and could read `/etc/ssh` anyway, but it is why
+this is a worker's arrangement rather than a general one. And a droplet named by
+`SANDBOX_DROPLET_IP` keeps the old behaviour — its key is one the wrapper never
+saw, so there is nothing to check against and the connection is unverified.
 
 Every guest path carries the run's label, and that is why. Under Lima each label
 gets its own VM, so the output directory, the runner script and the working tree

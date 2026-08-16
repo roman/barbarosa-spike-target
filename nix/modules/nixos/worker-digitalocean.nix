@@ -38,6 +38,81 @@ in
   security.sudo.wheelNeedsPassword = false;
   nix.settings.trusted-users = [ "@wheel" ];
 
+  # One host key, of one type. The wrapper pins the key it generated, and a
+  # second key it never saw is one sshd could offer instead -- leaving the
+  # connection unverified in exactly the case pinning exists to close.
+  services.openssh.hostKeys = [
+    {
+      path = "/etc/ssh/ssh_host_ed25519_key";
+      type = "ed25519";
+    }
+  ];
+
+  # user-data is read for the host key below and nothing else. nixpkgs' own
+  # digitalocean-init reads the same field expecting a Nix expression, and
+  # rebuilds the system when it finds one; a second reader of one string is a
+  # way for a host key to become a configuration change.
+  virtualisation.digitalOcean.rebuildFromUserData = false;
+
+  # A droplet generates its host key on first boot, and nothing tells the
+  # machine that created it what that key is: DigitalOcean exposes no console
+  # output, so there is nothing to read the fingerprint from. The creator
+  # generates the key instead and passes it in here, which is what lets it
+  # verify the droplet answering is the one it made -- the connection carries
+  # both of the run's secrets.
+  #
+  # The key is readable from the metadata service by anything on the droplet,
+  # without privilege. That costs nothing here, because the session already
+  # holds passwordless sudo and could read /etc/ssh directly, but it is the
+  # reason this is a worker's arrangement rather than a general one.
+  systemd.services.digitalocean-worker-host-key = {
+    description = "Install the ssh host key the droplet's creator generated";
+    wantedBy = [ "multi-user.target" ];
+    path = [
+      pkgs.jq
+      pkgs.openssh
+    ];
+    # Only the private key. sshd derives the public half, and writing a .pub
+    # here would be a second file to get wrong on a path where getting it wrong
+    # is silent.
+    #
+    # Written aside and installed, for the reason the keys unit below gives: a
+    # redirection creates its target before jq runs, and an empty host key file
+    # would satisfy the condition below for the rest of the machine's life.
+    script = ''
+      set -e
+      jq -er '.user_data | fromjson | .ssh_host_ed25519_key' /run/do-metadata/v1.json \
+        >"$RUNTIME_DIRECTORY/key"
+      install -m 0600 -o root -g root "$RUNTIME_DIRECTORY/key" /etc/ssh/ssh_host_ed25519_key
+    '';
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      RuntimeDirectory = "worker-host-key";
+    };
+    unitConfig = {
+      # Failing is the correct outcome for a droplet created without a key in
+      # its user-data, by hand or by something else. sshd starts regardless and
+      # generates its own, so the image stays usable; what it does not do is
+      # come up claiming an identity nobody chose.
+      ConditionPathExists = "!/etc/ssh/ssh_host_ed25519_key";
+      # sshd-keygen as well as sshd, and this is the whole of whether any of
+      # this works. That unit has no ordering of its own and writes the key
+      # immediately; this one cannot start until the metadata service has
+      # finished fetching over the network, so it loses by seconds every time.
+      # Losing is silent rather than loud: the key it would have installed is
+      # already there, so the condition above turns the lost race into a skip,
+      # and sshd comes up serving a key nobody chose. Before= is ordering only,
+      # so a droplet whose user-data carries no key still gets one.
+      Before = [
+        "sshd.service"
+        "sshd-keygen.service"
+      ];
+      After = [ "digitalocean-metadata.service" ];
+      Requires = [ "digitalocean-metadata.service" ];
+    };
+  };
+
   # DigitalOcean's own service writes the account's public keys to root and
   # stops there, so the same keys have to be given to the account the session
   # runs as. Ordered exactly as that service is: after the metadata is on disk,

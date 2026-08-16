@@ -250,3 +250,44 @@ by hand from this laptop. Also worth knowing: doctl is deliberately absent from
 the package's runtimeInputs, because it carries the DigitalOcean token and the one
 on the operator's PATH is a wrapper that supplies it -- bundling a bare doctl
 shadows that wrapper and authenticates as nobody.
+
+**2026-08-16T04:10:36Z**
+
+The droplet's ssh host key is now pinned, proved on 2026-08-15 with run spk13-05;
+evidence in docs/spikes/spk13-do-worker-boot-proof.md. Every connection of a run
+carries the subscription token and the push credential, and until now none of them
+verified that the machine answering was the one that had been created --
+StrictHostKeyChecking=no, UserKnownHostsFile=/dev/null.
+
+Discovery was never available: a droplet generates its host key on first boot and
+DigitalOcean publishes no console output to read a fingerprint from, so the only
+channel to the machine was the connection the key would be verifying. Creating the
+droplet from a script is what changes that, because the creator can choose the key
+instead of discovering it. The wrapper generates an ed25519 keypair per run, passes
+the private half in user-data, pins the public half in a known_hosts for that run
+alone, and connects with StrictHostKeyChecking=yes and
+HostKeyAlgorithms=ssh-ed25519. git gets the same options: the seeding push and the
+branch fetch are the two largest transfers of a run. The image carries one host key
+of one type so sshd has no second key to offer, and nixpkgs' digitalocean-init is
+turned off because it reads the same user-data field expecting a Nix expression.
+
+The first image failed every connection, and the shape of that failure is the part
+worth keeping. The unit was ordered Before=sshd.service; so is sshd-keygen.service,
+and nothing ordered the two against each other. sshd-keygen runs a local ssh-keygen
+with no dependencies while this unit waits on the metadata service to fetch over
+the network, so it lost by seven seconds. The ConditionPathExists guard that stops
+a reboot overwriting the key then turned the lost race into a skip: systemd
+recorded the unit as satisfied, sshd came up serving a key nobody chose, and
+nothing in the journal said a key had been rejected. Adding sshd-keygen.service to
+the Before list is the fix, and ordering is enough because sshd-keygen re-checks
+the file in its own script.
+
+New image is 241333869 (nixos-worker-hostkey2-25.11.20260706.cd648d6); 241333307
+was deleted, having never worked, and 241283645 is kept as the last image without
+pinning. A droplet named by SANDBOX_DROPLET_IP keeps the old behaviour and says so
+on stdout, because its key is one this wrapper never chose.
+
+Worth knowing for whoever works on the image next: the test suite was green at 125
+assertions while the image could not boot into a usable state. It stubs ssh and
+doctl and never builds a machine, so the module half of any change like this has no
+coverage. A nixosTest would close that; nothing in this repository builds one yet.

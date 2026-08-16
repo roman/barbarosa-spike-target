@@ -20,6 +20,7 @@ pkgs.writeShellApplication {
     pkgs.gawk
     pkgs.git
     pkgs.gnutar
+    pkgs.jq
     pkgs.openssh
     pkgs.qemu
     pkgs.util-linux
