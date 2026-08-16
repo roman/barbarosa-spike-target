@@ -87,3 +87,4 @@
 `scripts/orchestrate-lib.test.sh` — test suite for the orchestrator's decisions
 `nix/packages/spike-orchestrate/default.nix` — Nix package for orchestrate-lib.sh; carries doctl, and spike-sandbox without Lima
 `docs/spikes/tasks/spk13-06.md` — task for the orchestrator runs: one throwaway commit carrying a timestamp
+`docs/developer/known-gaps.md` — a standing record of what is weak in the spike machinery, and what each weakness would cost to close
