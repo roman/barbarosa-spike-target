@@ -20,7 +20,8 @@
 # so a branch or an account row that is only on it is one that was thrown away.
 # Both are pushed to the target repository before anything is destroyed.
 #
-# Three secrets arrive on stdin, one per line, in this order:
+# Three secrets arrive in the environment, put there by the shell that starts
+# this. See orchestrate_check_secrets for why that channel and not stdin.
 #   CLAUDE_CODE_OAUTH_TOKEN    runs the session
 #   DIGITALOCEAN_ACCESS_TOKEN  makes the worker, and deletes this machine
 #   BARBAROSA_PUSH_TOKEN       pushes the result. It expires in an hour, which
@@ -50,8 +51,8 @@ Usage: spike-orchestrate --repo DIR --label L --task-file F --model M
 Runs one job on a worker it creates, pushes what the job produced to the target
 repository, and then deletes the droplet this is running on.
 
-Every argument is required. The three secrets arrive on stdin, one per line:
-the subscription token, the DigitalOcean token, then the push credential.
+Every argument is required. The three secrets arrive in the environment:
+CLAUDE_CODE_OAUTH_TOKEN, DIGITALOCEAN_ACCESS_TOKEN and BARBAROSA_PUSH_TOKEN.
 
 This is started by spike-dispatch and is not meant to be run by hand.
 EOF
@@ -206,19 +207,27 @@ orchestrate_push_account() {
   orchestrate_log "pushed barbarosa/account/$LABEL"
 }
 
-# Read once, into variables that never reach a command line. The order is the
-# order the dispatcher writes them, and an absent push token still sends its
-# line so the read that wants it cannot consume something meant for another.
-orchestrate_read_secrets() {
-  IFS= read -r CLAUDE_CODE_OAUTH_TOKEN || return 1
-  IFS= read -r DIGITALOCEAN_ACCESS_TOKEN || return 1
-  IFS= read -r PUSH_TOKEN || PUSH_TOKEN=""
-  export CLAUDE_CODE_OAUTH_TOKEN DIGITALOCEAN_ACCESS_TOKEN
+# The three secrets arrive in the environment, put there by the shell the
+# dispatcher runs on this machine.
+#
+# Not on this process's stdin, which was the first attempt and does not work: a
+# background job in a non-interactive shell has its stdin redirected from
+# /dev/null before any explicit redirection, so a detached reader gets EOF and
+# never sees what was piped to the connection. spike-sandbox already delivers
+# secrets to a detached job this way for the same reason.
+#
+# The environment is a channel A6 already examined and accepted: /proc/PID/environ
+# is readable by anything running as this user, which on a machine whose whole
+# job is one run is the same bargain the subscription token already makes.
+orchestrate_check_secrets() {
+  [[ -n ${CLAUDE_CODE_OAUTH_TOKEN:-} ]] ||
+    orchestrate_die "CLAUDE_CODE_OAUTH_TOKEN is not in the environment, so no session could run"
+  [[ -n ${DIGITALOCEAN_ACCESS_TOKEN:-} ]] ||
+    orchestrate_die "DIGITALOCEAN_ACCESS_TOKEN is not in the environment, so this machine could neither make a worker nor delete itself"
 
-  [[ -n $CLAUDE_CODE_OAUTH_TOKEN ]] ||
-    orchestrate_die "no subscription token arrived on stdin"
-  [[ -n $DIGITALOCEAN_ACCESS_TOKEN ]] ||
-    orchestrate_die "no DigitalOcean token arrived on stdin, so this machine could neither make a worker nor delete itself"
+  # Absent rather than empty is the ordinary case for this one: a dispatch
+  # without a push credential says so and runs anyway.
+  PUSH_TOKEN="${BARBAROSA_PUSH_TOKEN:-}"
 }
 
 orchestrate_main() {
@@ -253,7 +262,7 @@ orchestrate_main() {
       orchestrate_die "$missing is unset; spike-dispatch sets it, so this is a broken handover rather than a missing argument"
   done
 
-  orchestrate_read_secrets
+  orchestrate_check_secrets
 
   OUT_DIR="$REPO_DIR-out"
   mkdir -p "$OUT_DIR"

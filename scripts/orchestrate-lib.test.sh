@@ -115,35 +115,54 @@ assert_contains "as an Authorization header" \
   'header = "Authorization: Bearer' "$(cat "$curl_stdin")"
 assert_contains "and the request names the droplet" "droplets/592838139" "$(cat "$curl_argv")"
 
-# --- Reading the three secrets -----------------------------------------------
+# --- Where the three secrets come from ---------------------------------------
+#
+# The environment, not this process's stdin. A background job in a
+# non-interactive shell has its stdin redirected from /dev/null before any
+# explicit redirection, so a detached orchestrator reading stdin gets EOF and
+# dies before it does anything -- silently, because a `read` that fails under
+# errexit says nothing at all. That is what the first version of this did, and
+# a droplet is what found it.
 
-read_secrets_in() {
+check_secrets_in() {
   (
     set -euo pipefail
     PUSH_TOKEN=""
-    orchestrate_read_secrets
+    orchestrate_check_secrets
     printf 'claude=[%s] do=[%s] push=[%s]\n' \
       "$CLAUDE_CODE_OAUTH_TOKEN" "$DIGITALOCEAN_ACCESS_TOKEN" "$PUSH_TOKEN"
   )
 }
 
-assert_eq "the three secrets are read in the order they are written" \
+assert_eq "the three secrets are taken from the environment" \
   "claude=[sk-ant-oat-x] do=[dop_v1_y] push=[ghs_z]" \
-  "$(printf 'sk-ant-oat-x\ndop_v1_y\nghs_z\n' | read_secrets_in)"
+  "$(CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat-x DIGITALOCEAN_ACCESS_TOKEN=dop_v1_y \
+    BARBAROSA_PUSH_TOKEN=ghs_z check_secrets_in)"
 
-# An absent push token still sends its line, so the read that wants it cannot
-# consume something meant for another.
-assert_eq "an absent push credential is an empty line rather than a missing one" \
+# A dispatch without a push credential says so and runs anyway, so an absent one
+# is ordinary rather than a fault.
+assert_eq "an absent push credential is not fatal" \
   "claude=[sk-ant-oat-x] do=[dop_v1_y] push=[]" \
-  "$(printf 'sk-ant-oat-x\ndop_v1_y\n\n' | read_secrets_in)"
+  "$(CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat-x DIGITALOCEAN_ACCESS_TOKEN=dop_v1_y \
+    BARBAROSA_PUSH_TOKEN='' check_secrets_in)"
 
-# Without it the machine can neither make a worker nor delete itself, so it
-# would boot, do nothing, and bill.
+# Without this one the machine can neither make a worker nor delete itself, so
+# it would boot, do nothing, and bill.
 secrets_rc=0
-secrets_msg="$(printf 'sk-ant-oat-x\n\n\n' | read_secrets_in 2>&1)" || secrets_rc=$?
+secrets_msg="$(CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat-x DIGITALOCEAN_ACCESS_TOKEN='' \
+  check_secrets_in 2>&1)" || secrets_rc=$?
 assert_eq "no DigitalOcean token is fatal before anything is created" "2" "$secrets_rc"
 assert_contains "and the reason names what the machine could not have done" \
   "delete itself" "$secrets_msg"
+
+# It must say which one is missing rather than exiting empty-handed: an
+# orchestrator that dies without a word leaves the dispatch to time out and
+# report only that the job never started.
+secrets_rc=0
+secrets_msg="$(CLAUDE_CODE_OAUTH_TOKEN='' DIGITALOCEAN_ACCESS_TOKEN=dop_v1_y \
+  check_secrets_in 2>&1)" || secrets_rc=$?
+assert_eq "no subscription token is fatal too" "2" "$secrets_rc"
+assert_contains "and it is named" "CLAUDE_CODE_OAUTH_TOKEN" "$secrets_msg"
 
 # --- The evidence, pushed --------------------------------------------------
 

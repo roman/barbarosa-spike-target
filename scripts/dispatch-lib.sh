@@ -57,11 +57,21 @@ DISPATCH_SSH_COMMON="-o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=10 -o 
 DISPATCH_ADDRESS=""
 DISPATCH_DROPLET_ID=""
 DISPATCH_SSH_KEY_ID=""
+
 # Everything this laptop holds for one dispatch: the orchestrator's host key,
 # the key it reaches its worker with, and the user-data that carries the first
-# of those. It is a temporary directory because none of it outlives the
-# dispatch: the droplet tells this laptop nothing after it starts, so there is
-# nothing to come back and identify.
+# of those.
+#
+# Kept for as long as the droplet is, rather than for as long as this process
+# is. The host key is the only thing that can establish which machine is the
+# orchestrator, and a dispatch that dies holding the only copy leaves a droplet
+# that is running, findable by tag, reachable with the operator's own key, and
+# impossible to verify -- so the only safe recourse left is to destroy it
+# without looking at it. That happened once.
+#
+# One directory per label, written once and read only to open a connection.
+# `--collect` removes the ones whose droplet has gone.
+DISPATCH_STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/barbarosa/dispatch"
 DISPATCH_KEY_DIR=""
 
 dispatch_usage() {
@@ -108,11 +118,12 @@ dispatch_die() {
   exit 2
 }
 
-# Removed on the way out however this ends. The directory holds two private
-# keys: one that says which machine is the orchestrator, and one that opens
-# every worker the orchestrator makes.
-dispatch_on_exit() {
-  [[ -z ${DISPATCH_KEY_DIR:-} ]] || rm -rf "$DISPATCH_KEY_DIR"
+# Said once, at the point the orchestrator is known to be answering, because
+# that is the last moment this laptop can offer a way back to it. Everything
+# after this either works or leaves a droplet to look at.
+dispatch_announce_access() {
+  echo ">>> To look at it:  ssh -o UserKnownHostsFile=$DISPATCH_KEY_DIR/known_hosts \\"
+  echo "                        -o StrictHostKeyChecking=yes $DISPATCH_USER@$DISPATCH_ADDRESS"
 }
 
 # --- Reaching the orchestrator -----------------------------------------------
@@ -193,7 +204,20 @@ dispatch_create_orchestrator() {
   [[ -z $leftover ]] ||
     dispatch_die "a droplet named '$DISPATCH_NAME' is already running (id ${leftover%% *}), left by an earlier dispatch of this label. Destroy it with \`doctl compute droplet delete ${leftover%% *} --force\`, or dispatch under another label"
 
-  DISPATCH_KEY_DIR="$(mktemp -d)"
+  # Cleared rather than added to. There is no droplet under this name -- the
+  # check above just said so -- so anything here describes a machine that is
+  # gone, and a stale host key pins the wrong one.
+  rm -rf "$DISPATCH_KEY_DIR"
+  # umask rather than `mkdir -m`, which sets the mode on the last component
+  # alone and leaves every level above it at whatever the ambient umask says.
+  # All of them lead to two private keys: one that identifies the orchestrator,
+  # and one that opens every worker it makes.
+  local previous_umask
+  previous_umask="$(umask)"
+  umask 077
+  mkdir -p "$DISPATCH_KEY_DIR"
+  umask "$previous_umask"
+
   droplet_write_host_key "$DISPATCH_KEY_DIR" "$DISPATCH_NAME" ||
     dispatch_die "could not generate a host key for the orchestrator"
 
@@ -238,6 +262,7 @@ dispatch_create_orchestrator() {
     dispatch_die "orchestrator $id did not answer within ${DISPATCH_BOOT_TIMEOUT}s; it presented a host key other than the one it was given, or booted something other than the worker image. It is running and billing: \`doctl compute droplet delete $id --force\`"
 
   echo ">>> Orchestrator $id is up at $address"
+  dispatch_announce_access
 }
 
 # --- Handing it the work -----------------------------------------------------
@@ -286,6 +311,34 @@ dispatch_seed_project() {
   " || dispatch_die "could not clone the repository on orchestrator $DISPATCH_DROPLET_ID"
 }
 
+# The orchestrator's closure, built while this dispatch is still watching.
+#
+# Detaching `nix run` instead would put an evaluation and a build -- minutes of
+# them, on one core -- on the far side of the last connection that can report
+# anything. A failure there writes to a log on a droplet and nothing else: the
+# dispatch waits out its timeout and says the job never started, which is true
+# and says nothing about why. Building here costs the same minutes and turns
+# every one of those failures into output the operator is looking at.
+#
+# It also leaves the detached process as a store path rather than a build, which
+# is what spike-sandbox already does on a worker: what survives the connection
+# is a script, not a toolchain.
+dispatch_build_orchestrator() {
+  echo ">>> Building the orchestrator on the droplet (one core, minutes)"
+
+  ORCHESTRATOR_BIN="$(dispatch_ssh "
+    set -euo pipefail
+    cd $(printf %q "$DISPATCH_REMOTE_DIR")
+    nix build --no-link --print-out-paths .#spike-orchestrate
+  ")" ||
+    dispatch_die "could not build spike-orchestrate on droplet $DISPATCH_DROPLET_ID. It is running and billing: \`doctl compute droplet delete $DISPATCH_DROPLET_ID --force\`"
+
+  [[ -n $ORCHESTRATOR_BIN ]] ||
+    dispatch_die "building spike-orchestrate on droplet $DISPATCH_DROPLET_ID produced no store path"
+
+  echo ">>> Built $ORCHESTRATOR_BIN"
+}
+
 # The orchestrator, detached from the connection that starts it. It has to
 # survive this connection closing, because this connection closing is the whole
 # point.
@@ -294,36 +347,65 @@ dispatch_start_orchestrator() {
 
   echo ">>> Starting the job on orchestrator $DISPATCH_DROPLET_ID"
 
-  # Three secrets, one per line, read back in the order they are written. The
-  # same channel and the same reasoning as the two spike-sandbox sends to a
-  # worker: nothing reaches argv, and nothing is written to disk. An absent push
-  # token still sends its line, so the read that wants it cannot consume
-  # something meant for another.
+  # Written as a file rather than passed as a command string, for the reason
+  # sandbox_launch_spike gives: quoting a multi-line script through ssh, setsid
+  # and bash -c in one expression is a defect waiting to happen.
+  #
+  # It records how the orchestrator ended. A process that dies out here leaves
+  # nothing else behind, and the first version of this launch exited silently
+  # with an empty log, which told the operator only that the job never started.
+  dispatch_ssh "cat > $(printf %q "$DISPATCH_RUNNER")" <<EOF || dispatch_die "could not write the runner to orchestrator $DISPATCH_DROPLET_ID, which is running and billing: \`doctl compute droplet delete $DISPATCH_DROPLET_ID --force\`"
+#!/usr/bin/env bash
+# Not errexit: how the orchestrator ended is the thing being recorded, so a
+# failure has to reach the line below rather than abort before it.
+set -uo pipefail
+rc=0
+$(printf %q "$ORCHESTRATOR_BIN/bin/spike-orchestrate") \\
+  --repo $(printf %q "$DISPATCH_REMOTE_DIR") \\
+  --label $(printf %q "$label") \\
+  --task-file $(printf %q "$task_file_rel") \\
+  --model $(printf %q "$model") \\
+  --permission-mode $(printf %q "$permission_mode") \\
+  --max-budget-usd $(printf %q "$max_budget_usd") \\
+  --target-repo $(printf %q "$DISPATCH_TARGET_REPO") \\
+  --started-marker $(printf %q "$DISPATCH_STARTED_MARKER") || rc=\$?
+printf 'spike-orchestrate exited %s\\n' "\$rc"
+EOF
+
+  # Three secrets, one line each, read by the shell on the far side and put into
+  # the environment the detached process inherits.
+  #
+  # The reading happens there rather than inside the orchestrator, and that is
+  # not a style choice. A background job in a non-interactive shell has its
+  # stdin redirected from /dev/null before any explicit redirection, so a
+  # detached process cannot read what was piped to the connection that started
+  # it: it gets EOF. spike-sandbox hands its two secrets to a detached job this
+  # way for the same reason.
+  #
+  # Nothing reaches argv on either side. The environment is the channel A6
+  # examined and accepted.
   local rc=0
   printf '%s\n%s\n%s\n' \
     "$CLAUDE_CODE_OAUTH_TOKEN" "$DIGITALOCEAN_ACCESS_TOKEN" "${BARBAROSA_PUSH_TOKEN:-}" |
     dispatch_ssh "
       set -euo pipefail
+      IFS= read -r CLAUDE_CODE_OAUTH_TOKEN
+      IFS= read -r DIGITALOCEAN_ACCESS_TOKEN
+      # An absent push token still sends its line, so this read cannot consume
+      # something meant for another.
+      IFS= read -r BARBAROSA_PUSH_TOKEN || BARBAROSA_PUSH_TOKEN=''
+      export CLAUDE_CODE_OAUTH_TOKEN DIGITALOCEAN_ACCESS_TOKEN BARBAROSA_PUSH_TOKEN
+      # The same id in both. It is what DigitalOcean puts on a worker, and it is
+      # what the orchestrator deletes on its way out.
       export ORCHESTRATE_SSH_KEY_ID=$(printf %q "$DISPATCH_SSH_KEY_ID")
       export SANDBOX_DROPLET_IMAGE=$(printf %q "$BARBAROSA_ORCHESTRATOR_IMAGE")
       export SANDBOX_DROPLET_SSH_KEYS=$(printf %q "$DISPATCH_SSH_KEY_ID")
-      cd $(printf %q "$DISPATCH_REMOTE_DIR")
-      # The secrets are handed to the detached process on its own stdin, which
-      # is this connection's stdin. Redirecting the other two streams is what
-      # lets this ssh command return instead of waiting on a pipe the child
-      # still holds open.
-      setsid nix run .#spike-orchestrate -- \
-        --repo $(printf %q "$DISPATCH_REMOTE_DIR") \
-        --label $(printf %q "$label") \
-        --task-file $(printf %q "$task_file_rel") \
-        --model $(printf %q "$model") \
-        --permission-mode $(printf %q "$permission_mode") \
-        --max-budget-usd $(printf %q "$max_budget_usd") \
-        --target-repo $(printf %q "$DISPATCH_TARGET_REPO") \
-        --started-marker $(printf %q "$DISPATCH_STARTED_MARKER") \
-        >>$(printf %q "$DISPATCH_LOG") 2>&1 &
-      # Long enough for setsid to fork and for the secrets to be read off this
-      # pipe. Waiting for the marker is what actually establishes it started.
+      # All three streams redirected, which is what lets this ssh command return
+      # instead of waiting on a pipe the child still holds open.
+      setsid bash $(printf %q "$DISPATCH_RUNNER") \
+        </dev/null >>$(printf %q "$DISPATCH_LOG") 2>&1 &
+      # Long enough for setsid to fork. Waiting for the marker is what actually
+      # establishes it started.
       sleep 2
     " || rc="${PIPESTATUS[1]}"
 
@@ -385,6 +467,33 @@ dispatch_collect() {
   fi
 
   dispatch_report_running
+  dispatch_forget_gone_droplets
+}
+
+# The host key of a droplet that no longer exists identifies nothing. Removing
+# it here rather than at the end of a dispatch is what lets it survive a
+# dispatch that died: this is the first moment anything asks DigitalOcean
+# whether the machine is still there.
+dispatch_forget_gone_droplets() {
+  [[ -d $DISPATCH_STATE_ROOT ]] || return 0
+
+  local running dir name forgotten=0
+  running="$(doctl compute droplet list --tag-name "$DISPATCH_TAG" \
+    --format Name --no-header)" || {
+    echo ">>> Could not ask which orchestrators are running, so no host key was removed" >&2
+    return 0
+  }
+
+  for dir in "$DISPATCH_STATE_ROOT"/*; do
+    [[ -d $dir ]] || continue
+    name="$(basename "$dir")"
+    grep -qxF "$name" <<<"$running" && continue
+    rm -rf "$dir"
+    forgotten=$((forgotten + 1))
+  done
+
+  [[ $forgotten -eq 0 ]] ||
+    echo ">>> Forgot the host keys of $forgotten droplet(s) that no longer exist"
 }
 
 # Droplets still up, which is the question an operator coming back to a laptop
@@ -464,8 +573,6 @@ dispatch_main() {
   local mode="dispatch"
   DISPATCH_TARGET_REPO="${BARBAROSA_TARGET_REPO:-}"
 
-  trap dispatch_on_exit EXIT
-
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --label) label="${2:-}"; shift 2 ;;
@@ -511,15 +618,18 @@ dispatch_main() {
   # The same transformation spike-sandbox applies, so a label names the same
   # machine everywhere.
   DISPATCH_NAME="$DISPATCH_TAG-$(printf '%s' "$label" | tr '[:upper:]_.' '[:lower:]--')"
+  DISPATCH_KEY_DIR="$DISPATCH_STATE_ROOT/$DISPATCH_NAME"
   DISPATCH_REMOTE_DIR="/home/$DISPATCH_USER/$(basename "$PROJECT_ROOT")-$label"
   DISPATCH_STARTED_MARKER="$DISPATCH_REMOTE_DIR.started"
   DISPATCH_LOG="$DISPATCH_REMOTE_DIR.log"
+  DISPATCH_RUNNER="$DISPATCH_REMOTE_DIR.runner.sh"
 
   dispatch_preflight "$label" "$task_file"
 
   dispatch_create_orchestrator
   dispatch_give_worker_key
   dispatch_seed_project
+  dispatch_build_orchestrator
   dispatch_start_orchestrator "$label" "$TASK_FILE_REL" "$model" "$permission_mode" "$max_budget_usd"
   dispatch_await_start
   dispatch_report_stale_keys

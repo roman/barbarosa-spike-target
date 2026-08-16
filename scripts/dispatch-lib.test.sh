@@ -88,6 +88,7 @@ run_dispatch() {
     export BARBAROSA_ORCHESTRATOR_SSH_KEYS="${BARBAROSA_ORCHESTRATOR_SSH_KEYS-07:0a}"
     export BARBAROSA_TARGET_REPO="${BARBAROSA_TARGET_REPO-$TARGET}"
     export BARBAROSA_ORCHESTRATOR_START_TIMEOUT="${BARBAROSA_ORCHESTRATOR_START_TIMEOUT-0}"
+    export XDG_STATE_HOME="${STUB_STATE_HOME-$WORK_DIR/state}"
     # shellcheck source=./secret-lib.sh disable=SC1091
     source "$REPO_ROOT/scripts/secret-lib.sh"
     # shellcheck source=./droplet-lib.sh disable=SC1091
@@ -112,8 +113,17 @@ run_dispatch() {
           ;;
         *"droplet list"*)
           [[ -e $stub_created ]] || return 0
-          printf '%s    %s    %s\n' "${STUB_DROPLET_ID:-55555}" "$DISPATCH_NAME" \
-            "${STUB_DROPLET_ADDRESS-198.51.100.20}"
+          # Answered by the columns asked for. The sweep asks for Name alone,
+          # and a stub that always printed three columns would match no
+          # directory and forget every host key.
+          case "$*" in
+            *"--format Name "*)
+              [[ -z ${STUB_LIST_RC:-} ]] || return "$STUB_LIST_RC"
+              printf '%s\n' "${STUB_RUNNING_NAME-$DISPATCH_NAME}"
+              ;;
+            *) printf '%s    %s    %s\n' "${STUB_DROPLET_ID:-55555}" "$DISPATCH_NAME" \
+              "${STUB_DROPLET_ADDRESS-198.51.100.20}" ;;
+          esac
           ;;
       esac
     }
@@ -143,6 +153,12 @@ run_dispatch() {
       # which names it as an argument.
       case "$*" in
         *"test -f"*) return "${STUB_STARTED_RC:-0}" ;;
+        # The build happens while the dispatch is still watching, so its store
+        # path comes back over this connection.
+        *"nix build"*)
+          [[ -z ${STUB_BUILD_RC:-} ]] || return "$STUB_BUILD_RC"
+          printf '%s\n' "${STUB_ORCHESTRATOR_BIN-/nix/store/stub-spike-orchestrate}"
+          ;;
       esac
       return 0
     }
@@ -279,13 +295,34 @@ assert_contains "the orchestrator is told to make its worker with that key" \
 assert_contains "and to take it off the account on its way out" \
   "ORCHESTRATE_SSH_KEY_ID=98765" "$sent"
 
+# Built while this dispatch is still watching. Detaching the build instead puts
+# minutes of evaluation on the far side of the last connection that can report
+# anything, and a failure there is a droplet up, no job, and a timeout that says
+# only that the job never started.
+assert_contains "the orchestrator is built before it is started" "nix build" "$sent"
+assert_contains "and the job runs the store path that build produced" \
+  "/nix/store/stub-spike-orchestrate/bin/spike-orchestrate" "$sent"
+
+# A script rather than a command string, for the reason sandbox_launch_spike
+# gives: quoting a multi-line script through ssh, setsid and bash -c in one
+# expression is a defect waiting to happen.
 assert_contains "the job is detached from the connection that starts it" \
-  "setsid nix run .#spike-orchestrate" "$sent"
+  "setsid bash /home/worker/project-s1-01.runner.sh" "$sent"
+assert_contains "and its stdin is closed rather than left to the shell" \
+  "</dev/null" "$sent"
+assert_contains "and it records how the orchestrator ended" \
+  "spike-orchestrate exited" "$sent"
 assert_contains "and it is told where to push the result" \
   "--target-repo $TARGET" "$sent"
 
 # All three cross on stdin, one per line, and none reaches a command line.
 assert_contains "the subscription token crosses on stdin" "STDIN sk-ant-oat" "$sent"
+
+# Read by the shell on the far side and exported, not read by the detached
+# process. A background job in a non-interactive shell gets its stdin from
+# /dev/null, so a detached reader sees EOF -- which is what happened.
+assert_contains "the far side reads them and exports them" \
+  "export CLAUDE_CODE_OAUTH_TOKEN DIGITALOCEAN_ACCESS_TOKEN BARBAROSA_PUSH_TOKEN" "$sent"
 assert_contains "and so does the DigitalOcean token" "dop_v1_MUSTNOTREACHARGV" "$sent"
 assert_contains "and so does the push credential" "ghs_MUSTREACHTHEDROPLET" "$sent"
 assert_excludes "no secret reaches a doctl argument" "sk-ant-oat" "$calls"
@@ -297,6 +334,49 @@ assert_contains "they arrive in the order they are read" \
   $'STDIN sk-ant-oat-0000000000000000000000000000000000000000\ndop_v1_MUSTNOTREACHARGV\nghs_MUSTREACHTHEDROPLET' "$sent"
 
 assert_contains "and the laptop is told it is finished" "The laptop is done" "$out"
+
+# --- The way back to a droplet that is still running -------------------------
+
+STATE_DIR="$WORK_DIR/state/barbarosa/dispatch/barbarosa-orchestrator-s1-01"
+
+# The host key outlives the dispatch on purpose. A dispatch that died holding
+# the only copy leaves a droplet that is running, findable by tag, reachable
+# with the operator's own key, and impossible to verify -- so the only safe
+# recourse left is to destroy it without looking at it.
+assert_eq "the orchestrator's host key survives the dispatch" \
+  "yes" "$([[ -s $STATE_DIR/host_key && -s $STATE_DIR/known_hosts ]] && echo yes)"
+assert_contains "and the operator is given the command that uses it" \
+  "UserKnownHostsFile=$STATE_DIR/known_hosts" "$out"
+assert_contains "which verifies rather than trusts" "StrictHostKeyChecking=yes" "$out"
+
+# Two private keys: one that says which machine is the orchestrator, and one
+# that opens every worker it makes.
+assert_eq "and neither key is readable by anyone else" \
+  "700" "$(stat -c %a "$STATE_DIR")"
+assert_eq "nor is the directory above them" \
+  "700" "$(stat -c %a "$WORK_DIR/state/barbarosa/dispatch")"
+
+# --- Forgetting a droplet that is gone ---------------------------------------
+
+# The host key of a droplet that no longer exists identifies nothing, and
+# collecting is the first moment anything asks DigitalOcean whether it is still
+# there.
+mkdir -p "$WORK_DIR/state/barbarosa/dispatch/barbarosa-orchestrator-departed"
+out="$(STUB_DROPLET_EXISTS=yes STUB_RUNNING_NAME=barbarosa-orchestrator-s1-01 \
+  dispatch_output --collect)" || true
+assert_eq "the key of a droplet that is gone is forgotten" \
+  "" "$([[ -d $WORK_DIR/state/barbarosa/dispatch/barbarosa-orchestrator-departed ]] && echo yes)"
+assert_eq "and the key of one still running is kept" \
+  "yes" "$([[ -d $STATE_DIR ]] && echo yes)"
+assert_contains "and the sweep says what it did" "no longer exist" "$out"
+
+# A sweep that cannot ask must not guess. Deleting on a failed listing throws
+# away the only way back to a machine that is still billing.
+mkdir -p "$WORK_DIR/state/barbarosa/dispatch/barbarosa-orchestrator-unknown"
+out="$(STUB_DROPLET_EXISTS=yes STUB_LIST_RC=1 dispatch_output --collect)" || true
+assert_eq "a listing that did not happen forgets nothing" \
+  "yes" "$([[ -d $WORK_DIR/state/barbarosa/dispatch/barbarosa-orchestrator-unknown ]] && echo yes)"
+assert_contains "and says no host key was removed" "no host key was removed" "$out"
 
 # --- A job that never started ------------------------------------------------
 
