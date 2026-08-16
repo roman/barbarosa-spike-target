@@ -291,3 +291,60 @@ Worth knowing for whoever works on the image next: the test suite was green at 1
 assertions while the image could not boot into a usable state. It stubs ssh and
 doctl and never builds a machine, so the module half of any change like this has no
 coverage. A nixosTest would close that; nothing in this repository builds one yet.
+
+**2026-08-16T19:34:42Z**
+
+The dispatcher runs on a droplet, proved on 2026-08-16 with five dispatches and
+seven droplets, all destroyed; evidence in
+docs/spikes/spk13-do-worker-boot-proof.md.
+
+spike-dispatch creates an orchestrator droplet, pushes the repository to it,
+builds spike-orchestrate there, starts it detached and waits until it says it
+has begun. Then it returns. That droplet creates the worker, runs the job,
+fetches the branch, pushes the branch and the account row to the target
+repository, deletes its worker key from the DigitalOcean account and deletes
+itself. Run spk13-09: the dispatch returned at 19:30:31Z and the account's
+started_at is 19:31:22Z, stamped by the orchestrator, on a worker this laptop
+never touched. RunFinished, exit 0, one commit, and the commit is on GitHub at
+barbarosa/work/spk13-09.
+
+Reuse between jobs was built first and cut. It needs a queue, and
+docs/developer/job-model-decisions.md rejects queueing in favour of admission
+control over a pool of workers -- where the machine worth keeping warm is the
+worker with its object store, not the thing in front of it. Six of the eight
+criticals code-critic found were consequences of the reuse alone. bar-j6uh
+records what that attempt found so the backlog work starts from it.
+
+Four defects that the suites could not see, because they stub ssh and doctl and
+never build a machine:
+
+- spike-orchestrate inherited lima and qemu from spike-sandbox. nix/lib/lima.nix
+  overrides the package, so it is not in the binary cache and a droplet built
+  both from source before it could start. The provider is now a build-time
+  choice; the closure went from 2.3 GiB to 426 MiB.
+- The detached orchestrator read its secrets from stdin and got EOF. A
+  background job in a non-interactive shell has its stdin redirected from
+  /dev/null before any explicit redirection. The read failed, errexit ended the
+  script silently, and the droplet died with an empty log. The far-side shell
+  now reads the three lines and exports them, which is what sandbox_launch_spike
+  has always done.
+- spike-sandbox takes the project from `git rev-parse --show-toplevel`, and the
+  orchestrator's runner starts in the account's home. The job died before it
+  reached a worker.
+- The branch fetch locks on a file under the state directory, and only the Lima
+  path ever created that directory. Run spk13-08 recorded RunFinished with exit
+  code 0 and commits: null -- the row's way of saying the branch never came
+  back -- while the work sat on a worker about to be destroyed.
+
+Also settled: a droplet can delete itself. It reads its own id from
+http://169.254.169.254/metadata/v1/id, DELETE /v2/droplets/<id> answers 204 with
+the connection alive long enough to print it, and the droplet stops being listed
+four seconds later. /run/do-metadata/v1.json holds the same id and is root-only,
+correctly, since it also carries the machine's ssh host key. And the push
+credential works against GitHub from a droplet, into a namespace the two SPK6
+rulesets cover; those were recreated on roman/barbarosa-spike-target.
+
+What is left on this ticket is the lid, and only that. A17's wording is about
+the dispatcher and the dispatcher has moved. RSK4 wants one run whose started_at
+falls after the laptop physically closed, and nothing but an operator closing a
+laptop can produce it.

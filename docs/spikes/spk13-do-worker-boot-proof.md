@@ -502,6 +502,174 @@ what the wrapper sends — that the key in the user-data and the key in
 `known_hosts` are the same key, that `git` is held to the pin as well as the
 shell, and that the private key reaches `doctl` as a path and never as a value.
 
+## The laptop stops being needed, on 2026-08-16
+
+Everything above was started by hand and watched by an awake machine. The
+wrapper created the worker, launched the session, polled for it, fetched the
+branch and destroyed the droplet, and every one of those steps ran on the
+laptop. Close the lid and the run dies — not because the worker cannot survive
+it, which `setsid` already settled, but because nothing is left to notice the
+worker finishing.
+
+`spike-dispatch` moves the whole loop onto a droplet of its own. It creates an
+orchestrator, pushes the repository to it, builds `spike-orchestrate` there,
+starts it detached, and waits until that process says it has begun. Then it
+returns, and the laptop is finished. The orchestrator creates the worker, runs
+the job, brings the branch back, pushes the branch and the account row to the
+target repository, deletes its worker's key from the DigitalOcean account, and
+deletes itself.
+
+### One job per orchestrator, which was the second answer
+
+The first version kept an orchestrator warm between jobs. It held a queue on a
+tmpfs, took one job at a time, and deleted itself once the queue had been empty
+long enough. The idea was to save the minute a droplet takes to boot when a
+second job arrives while the first is running.
+
+`code-critic` found eight critical defects in it, and six were consequences of
+the reuse alone: two dispatches racing to create one droplet and leaving the
+loser billing under a name nobody held a key for; a second job running
+`git checkout` in the clone the first was still using; a re-dispatched label
+dying on a branch that already existed, on a machine that then deleted itself
+with the only log; a "this droplet is going" flag that nothing ever cleared; a
+tmpfs filling with captures until the queue could not be written; and liveness
+by pid, which any recycled pid answers.
+
+Two decisions already written down had been missed, and they matter more than
+the defect count. `docs/developer/job-model-decisions.md` rejects queueing
+outright — it brings ordering, starvation, and a promise about when a job will
+run that this cannot keep — and puts admission control over a pool of workers in
+its place. The same document says a pooled worker is faster because its object
+store is warm. The machine worth keeping warm is the worker, not the thing in
+front of it. The queue was reusing the wrong machine to solve a problem release
+one does not have, since release one runs one ticket.
+
+Cutting it removed about two hundred lines and every one of those six defects.
+`bar-j6uh` records what the attempt found, so the backlog work starts from it
+rather than from scratch.
+
+### Four defects, and none of them visible to the suite
+
+The suites were green at 238 assertions through every one of these. They stub
+`ssh` and `doctl`, so nothing they can see involves two machines.
+
+**The orchestrator compiled Lima from source.** `spike-orchestrate` depends on
+`spike-sandbox`, which carries `lima` and `qemu` for the provider that boots a
+VM on a laptop. `nix/lib/lima.nix` overrides the package, so the result is not
+in the binary cache. On a droplet that is a from-source Go build before the
+first job can start, and the first dispatch was still building ten minutes in
+with `lima-full-2.0.3.drv` in its log. The provider is now chosen when the
+package is built: the droplet's `spike-sandbox` has no Lima in it, and refuses
+`SANDBOX_PROVIDER=lima` rather than failing on an unset variable. The closure
+went from 2.3 GiB to 426 MiB, and everything left substitutes.
+
+**The secrets never reached the detached process.** I had the orchestrator read
+its three credentials from stdin, the way `spike-sandbox`'s guest reads its two.
+That is not what `spike-sandbox` does. A background job in a non-interactive
+shell has its stdin redirected from `/dev/null` before any explicit redirection,
+so a detached reader gets EOF and never sees what was piped to the connection
+that started it. `IFS= read -r … || return 1` then returns 1 with nothing
+printed, and `errexit` ends the script — the droplet died with an empty log and
+exit status 1, and the dispatch could only report that the job never started.
+
+Two probes on a live droplet settled it: one detached exactly as the dispatcher
+did, one with stdin from `/dev/null`, both reading three lines. Both got EOF.
+The shell on the far side now reads the three lines and exports them, which is
+what `sandbox_launch_spike` has always done and why it never had this bug.
+
+**The job ran outside the repository.** `spike-sandbox` takes the project from
+`git rev-parse --show-toplevel` rather than from an argument. The orchestrator's
+runner is detached from a shell sitting in the account's home, which is not a
+repository, so the run died before it reached a worker. That failure is the one
+worth keeping: the harness recorded `RunNeverStarted`, pushed the row to GitHub,
+removed its worker key and deleted its droplet, all without the laptop.
+
+**The branch did not come back.** Run `spk13-08` finished with exit code 0 and
+recorded `commits: null`. The fetch that brings a session's branch back is
+serialized through a lock file under the state directory, and the redirection
+that opens it fails the whole subshell when that directory does not exist. Only
+the Lima path had ever created it, so every laptop that had booted a Lima worker
+had one already. A droplet has no such history.
+
+The account was right about it. `commits` is null rather than zero because the
+row distinguishes "the branch never came back" from "it came back empty", and it
+said the first. Nobody was reading it, which is the part to fix in a person
+rather than in the code.
+
+### A droplet can delete itself
+
+Nothing had tested this, and the whole shape depends on it. Droplet `592838139`
+answered its own id from `http://169.254.169.254/metadata/v1/id`, matching what
+`doctl` reported; `DELETE /v2/droplets/592838139` returned 204 with the
+connection alive long enough to print it; the droplet stopped being listed four
+seconds later.
+
+`/run/do-metadata/v1.json` holds the same id and is readable by root alone,
+correctly — it also carries the user-data, which is where the machine's ssh host
+key arrives. So the metadata service over HTTP is the only way an unprivileged
+account can ask, and `curl` is on the image while `doctl` is not.
+
+The id is checked against `^[0-9]+$` before it is used. A machine that deleted
+by whatever a captive portal or an error page returned would be deleting some
+other droplet on the same account, and the token it holds reaches all of them.
+That token goes to `curl` in a config file on stdin rather than a `-H` argument,
+because a command line is readable by anything else on the machine and this is
+the credential that can bill without limit.
+
+### What the laptop keeps, and for how long
+
+One dispatch died holding the only copy of its orchestrator's host key. The
+droplet was still running, still findable by tag, still reachable with the
+operator's own key — and impossible to verify, so the only safe thing left was
+to destroy it without looking at it. The key now lives under
+`$XDG_STATE_HOME/barbarosa/dispatch/<droplet name>/` for as long as the droplet
+does, and `--collect` removes the directories whose droplet has gone. The
+dispatch prints the `ssh` command that uses it at the moment the orchestrator
+answers, which is the last point at which it can offer a way back.
+
+### The run, and where each timestamp comes from
+
+`spk13-09`, on orchestrator `592866057` and worker `592866327`.
+
+```
+19:28:25Z  spike-dispatch starts
+19:28:54Z  the orchestrator answers, and its key is pinned
+           the repository is pushed to it, spike-orchestrate is built there
+19:30:31Z  >>> 'spk13-09' is running. The laptop is done.        (126s)
+19:31:22Z  the run starts                        account started_at
+19:32:55Z  the run ends, exit code 0             account ended_at
+19:33:08Z  the orchestrator has deleted itself
+```
+
+```json
+{"label":"spk13-09","worker":"digitalocean:592866327",
+ "branch":"spike/spk13-09","started_at":"2026-08-16T19:31:22Z",
+ "ended_at":"2026-08-16T19:32:55Z","ending":"RunFinished","exit_code":0,
+ "commits":1,"detail":null}
+```
+
+The gap between the third line and the fourth is the whole point. The dispatch
+returned at 19:30:31 and the run began 51 seconds later, on a worker the laptop
+never touched, created by a machine the laptop had already stopped watching.
+`started_at` is stamped by the orchestrator rather than by this laptop, which is
+what makes it evidence rather than a claim.
+
+What came back is on the target repository and nowhere else, because both
+machines were gone by the time anyone looked:
+
+```
+$ git show refs/barbarosa/work/spk13-09:spk13-lid-evidence.txt
+dispatched
+Sun Aug 16 07:32:38 PM UTC 2026
+```
+
+That timestamp is the worker's own, written by the session while it ran. It sits
+between `started_at` and `ended_at`, which is the only cross-check available
+that the account describes the run it claims to.
+
+Five dispatches, seven droplets, all destroyed, and no ssh key left on the
+account.
+
 ## What this settles, and what it does not
 
 Settled by the boot run: the image boots, the toolchain is present, the disk
@@ -533,20 +701,32 @@ Settled by the host-key run: the machine that answers is the machine that was
 created. Both secrets now cross a connection checked against a key this laptop
 generated, and so does the repository.
 
+Settled by the dispatcher runs: the thing that hands a job to a worker runs on a
+droplet. `spike-dispatch` returns once the orchestrator has started, and every
+step after that — creating the worker, waiting out the session, fetching the
+branch, pushing branch and account to GitHub, destroying both machines — happens
+without this laptop. The account's `started_at` is the orchestrator's clock, 51
+seconds after the dispatch returned.
+
+Settled by the same runs: the push credential works against GitHub from a
+droplet, into a namespace two rulesets cover. That was the third item on the old
+list, and it is closed by `barbarosa/work/spk13-09` and
+`barbarosa/account/spk13-09` existing at all.
+
 Not settled:
 
-- **The dispatcher.** Every run so far was started by hand from this laptop.
-  A17 is untouched and RSK4 is exactly where it was.
-- **The lid.** Each of these runs was watched by an awake laptop over an
-  interactive connection. The start time in the account row is the wrapper's,
-  and the wrapper was this machine.
-- **The push credential against GitHub.** It is delivered without landing at
-  rest, which is half of A8. Whether a ruleset refuses what it should refuse
-  was settled separately in SPK6, on Lima, and nothing has re-checked it from a
-  droplet.
-
-Nothing on that list is about whether a worker can do the work. What remains is
-where the thing dispatching it lives, and whether either survives the lid.
+- **The lid.** A17's wording is about the dispatcher, and the dispatcher has
+  moved. RSK4 needs one more thing: a run whose `started_at` falls after the lid
+  physically closed. Everything that run needs is in place, and nothing but an
+  operator closing a laptop can produce it.
+- **A worker orphaned by an orchestrator that was killed.** The orchestrator
+  destroys its worker on the way out, and an orchestrator destroyed by hand
+  takes that with it. `--collect` reports droplets under both tags rather than
+  reaping them, because one of them may be a run still going.
+- **The build on the droplet costs about ninety seconds** of every dispatch,
+  substituting 426 MiB and building three shell packages on one core. Baking
+  `spike-orchestrate` into the image would remove it, at the price of a new
+  image and a repeat of the boot proof.
 
 ## Reproducing it
 
@@ -572,6 +752,34 @@ export SANDBOX_DROPLET_SSH_KEYS=<fingerprint>
 spike-sandbox --label <label> --task-file <path> --model sonnet \
   --permission-mode bypassPermissions --max-budget-usd 1
 ```
+
+That still runs the wrapper here. To run it on a droplet instead, and stop
+needing this machine:
+
+```
+export DIGITALOCEAN_ACCESS_TOKEN="$(cat /run/agenix/do.key)"
+export CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/barbarosa/oauth.token)"
+export BARBAROSA_ORCHESTRATOR_IMAGE=<image-id>
+export BARBAROSA_ORCHESTRATOR_SSH_KEYS=<fingerprint>
+export BARBAROSA_TARGET_REPO=https://github.com/roman/barbarosa-spike-target.git
+export BARBAROSA_PUSH_TOKEN="$(nix run .#spike-push-token -- \
+  --app-id "$(cat ~/.config/barbarosa/app.id)" \
+  --private-key ~/.config/barbarosa/app.pem \
+  --repo roman/barbarosa-spike-target)"
+
+nix run .#spike-dispatch -- --label <label> --task-file <path> \
+  --model sonnet --permission-mode bypassPermissions --max-budget-usd 1
+
+# later, from anywhere
+nix run .#spike-dispatch -- --collect
+```
+
+`DIGITALOCEAN_ACCESS_TOKEN` has to be the value, not the wrapper that supplies
+it: the orchestrator needs the token itself, and a wrapper cannot travel to a
+droplet. The push token expires in an hour, so mint it per dispatch. The target
+repository needs the two rulesets from
+[spk6-push-credential.md](spk6-push-credential.md), or a `contents:write` token
+has the full range on it.
 
 Two things that cost time. `doctl compute image create` takes no `--format`, so
 the id has to be read from `image list-user` afterwards rather than captured
