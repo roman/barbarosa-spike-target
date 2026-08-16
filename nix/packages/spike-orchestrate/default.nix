@@ -2,7 +2,14 @@ inputs:
 { pkgs, lib }:
 
 let
-  spike-sandbox = import ../spike-sandbox inputs { inherit pkgs lib; };
+  # Without the Lima provider. This runs on a droplet, which has no VM to boot
+  # and no laptop to protect, and nix/lib/lima.nix overrides the package so it
+  # is not in the binary cache -- a droplet carrying it builds Lima and qemu
+  # from source on one core before the first job can start.
+  spike-sandbox = import ../spike-sandbox inputs {
+    inherit pkgs lib;
+    withLimaProvider = false;
+  };
 in
 pkgs.writeShellApplication {
   name = "spike-orchestrate";

@@ -220,8 +220,12 @@ sandbox_check_provider() {
 
   case "$SANDBOX_PROVIDER" in
     lima)
+      # The Nix wrapper sets this when it was built with the Lima provider, and
+      # leaves it unset when it was not. A build for a droplet drops Lima and
+      # qemu deliberately: they cost a from-source build of both on a machine
+      # that can never use them.
       [[ -n ${SANDBOX_LIMA_YAML:-} ]] ||
-        sandbox_die "SANDBOX_LIMA_YAML is unset; the Nix wrapper sets it, so this is a broken install rather than a missing argument"
+        sandbox_die "this spike-sandbox was built without the Lima provider, so it can only drive a droplet. Set SANDBOX_PROVIDER=digitalocean, or use a build made for a laptop"
       ;;
     digitalocean)
       command -v doctl >/dev/null ||
