@@ -90,6 +90,12 @@ run_sandbox() {
     # exported would otherwise run a different suite than CI does, and the cases
     # that assert the lima default would fail on their machine alone.
     [[ -n ${STUB_KEEP_PROVIDER:-} ]] || unset SANDBOX_PROVIDER SANDBOX_DROPLET_IP
+    # Both, in the order the package concatenates them: the DigitalOcean
+    # provider below is written against the droplet primitives.
+    # shellcheck source=../../../scripts/secret-lib.sh disable=SC1091
+    source "$REPO_ROOT/scripts/secret-lib.sh"
+    # shellcheck source=../../../scripts/droplet-lib.sh disable=SC1091
+    source "$REPO_ROOT/scripts/droplet-lib.sh"
     # shellcheck source=./sandbox-lib.sh disable=SC1091
     source "$SCRIPT_DIR/sandbox-lib.sh"
     cd "${SANDBOX_TEST_REPO:-$REPO_ROOT}"
@@ -596,6 +602,12 @@ provider_probe() {
       export SANDBOX_PROVIDER="$provider"
     fi
     export SANDBOX_DROPLET_IP=198.51.100.7
+    # Both, in the order the package concatenates them: the DigitalOcean
+    # provider below is written against the droplet primitives.
+    # shellcheck source=../../../scripts/secret-lib.sh disable=SC1091
+    source "$REPO_ROOT/scripts/secret-lib.sh"
+    # shellcheck source=../../../scripts/droplet-lib.sh disable=SC1091
+    source "$REPO_ROOT/scripts/droplet-lib.sh"
     # shellcheck source=./sandbox-lib.sh disable=SC1091
     source "$SCRIPT_DIR/sandbox-lib.sh"
     INSTANCE=test-worker

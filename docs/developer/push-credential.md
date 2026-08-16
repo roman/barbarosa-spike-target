@@ -1,6 +1,7 @@
 # The push credential
 
-**Status:** minting built and tested offline · never used against GitHub · 2026-08-09
+**Status:** minting built · A8 and A9 answered against GitHub in SPK6 · delivered
+into a worker and pushed from one · 2026-08-16
 
 A worker has to push its results somewhere, and that means handing an
 unsupervised session write access to repositories. The credential it gets is a
@@ -66,13 +67,32 @@ Step 8 is the blast radius. An app installed on every repository hands every
 minted token the reach of every repository, and the `--repo` scoping below
 becomes the only thing standing between a bug and the lot.
 
+## The two halves, and which one is the secret
+
+The app id and the private key are separate things and both are needed. The id
+is a small integer naming which app is asking, and it goes in the JWT's `iss`
+claim. The key signs that JWT. GitHub looks the app up by the id and then checks
+the signature against the public half it holds, so neither proves anything on
+its own — and a wrong id and a wrong key both come back as a 401, which is why
+they are worth telling apart before the call rather than after it.
+
+Only the key is a secret. On this machine they live beside each other and their
+modes say which is which:
+
+```
+~/.config/barbarosa/app.id    4542395, from the app's General page
+~/.config/barbarosa/app.pem   mode 600, downloaded once and never again
+```
+
+The installation is `152546523`, on `roman/barbarosa-spike-target` alone.
+
 ## Minting a token
 
 ```
 nix run .#spike-push-token -- \
-  --app-id 123456 \
+  --app-id "$(cat ~/.config/barbarosa/app.id)" \
   --private-key ~/.config/barbarosa/app.pem \
-  --repo roman/some-repo
+  --repo roman/barbarosa-spike-target
 ```
 
 The token goes to stdout and nothing else does, so it pipes straight into a
@@ -116,14 +136,24 @@ expected-nonzero rather than as a failure. The environment is a deliberately
 trusted channel on a worker whose whole job is to run one session. If that ever
 stops being true, both credentials are wrong together, not this one alone.
 
-## The gap between here and a push
+## How a token reaches a worker
 
-Nothing yet moves a token from this script into a worker, and nothing yet
-configures the credential helper that would consume it. This script mints; the
-delivery half is unbuilt. `sandbox-lib.sh` already carries the pattern it will
-use — pipe over stdin, read into a shell variable — for the subscription token,
-so the work is adaptation rather than invention. Saying so here is cheaper than
-a reader inferring from two half-descriptions that a path exists.
+`sandbox-lib.sh` pipes it in on the launch's stdin, one line, read into a shell
+variable, exactly as the subscription token travels. The helper described above
+is configured in the guest clone at seeding time and holds the variable's name
+rather than its value.
+
+`dispatch-lib.sh` sends it one machine earlier. An orchestrator droplet takes
+three secrets on stdin — the subscription token, the DigitalOcean token, then
+this one — and hands this one on to the worker it creates. Nothing about the
+credential changes across that extra hop; it is still one line, still off argv,
+still off disk.
+
+The hour matters more there than it does on a laptop. A token minted at dispatch
+is spent by a run that starts a minute or two later, which fits. A design that
+made a job wait — a queue, a pool with nothing free — would hand a run a
+credential that had already expired, and that is one of the reasons the queue
+was cut from release one.
 
 ## What is tested, and what is not
 
@@ -132,5 +162,12 @@ including verifying the signature against a throwaway keypair rather than
 trusting that a well-formed JWT is a correctly signed one. A wrongly signed JWT
 fails at GitHub as a 401, which reads exactly like a wrong app id.
 
-Nothing has run against GitHub. No app is registered, no installation exists,
-and neither A8 nor A9 has an answer yet. SPK6 is where that happens.
+What the suite cannot reach is GitHub, and SPK6 is where that was answered
+instead. A8 and A9 both hold: evidence in
+[../spikes/spk6-push-credential.md](../spikes/spk6-push-credential.md).
+
+The app is registered and installed on `roman/barbarosa-spike-target` alone.
+A9's answer came with a condition the assumption's wording had hidden: a ruleset
+is configuration on a target repository, so the constraint does not travel with
+the credential. Every repository a worker can reach needs its own, which is
+`bar-yhcu` and is not done.

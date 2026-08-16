@@ -475,80 +475,34 @@ digitalocean_create_worker() {
   echo ">>> Droplet $id is up at $address"
 }
 
-# The creator chooses the droplet's host key, because nothing else can tell it
-# what the droplet would have chosen: DigitalOcean publishes no console output,
-# and the only channel to the machine is the connection the key exists to
-# verify. worker-digitalocean.nix installs this before sshd starts.
-#
-# One key per run, thrown away with the droplet. A key shared between droplets
-# would be worse than none, because one compromised worker could then answer for
-# every later one.
+# One key per run, thrown away with the droplet. droplet_write_host_key says
+# why the creator chooses the key at all.
 digitalocean_make_host_key() {
   # 0700 by mktemp, and removed by the exit handler. The private key is on this
   # disk for the length of one run, which is the same bargain the temporary Lima
   # config makes and for the same reason: doctl reads a file.
   RUNTIME_HOST_KEY_DIR="$(mktemp -d)"
-  ssh-keygen -q -t ed25519 -N '' -C "$INSTANCE" -f "$RUNTIME_HOST_KEY_DIR/host_key" ||
+  droplet_write_host_key "$RUNTIME_HOST_KEY_DIR" "$INSTANCE" ||
     sandbox_die "could not generate a host key for the droplet"
-
-  # JSON because the guest reads it with jq, and a file rather than a flag
-  # because a private key in argv is the exposure spike-audit exists to detect
-  # on the guest and is no better on this side.
-  jq -n --rawfile key "$RUNTIME_HOST_KEY_DIR/host_key" \
-    '{ ssh_host_ed25519_key: $key }' >"$RUNTIME_HOST_KEY_DIR/user-data.json" ||
-    sandbox_die "could not write the droplet's user-data"
 }
 
 digitalocean_pin_host_key() {
-  local known_hosts="$RUNTIME_HOST_KEY_DIR/known_hosts"
-  printf '%s %s\n' "$SANDBOX_DROPLET_IP" \
-    "$(cat "$RUNTIME_HOST_KEY_DIR/host_key.pub")" >"$known_hosts"
-
-  # Written for this run alone rather than into the operator's known_hosts,
-  # which DigitalOcean's address recycling would turn into a file that refuses
-  # the next droplet to reuse the address. The system-wide file is emptied for
-  # the connection too, since a pin that also accepts anything in
-  # /etc/ssh/ssh_known_hosts is not a pin.
-  #
-  # One algorithm, because the image carries one host key of one type: an offer
-  # of any other is a machine that is not the one that was created.
-  DIGITALOCEAN_SSH_VERIFY=(
-    -o StrictHostKeyChecking=yes
-    -o "UserKnownHostsFile=$known_hosts"
-    -o GlobalKnownHostsFile=/dev/null
-    -o HostKeyAlgorithms=ssh-ed25519
-  )
+  droplet_pin_host_key "$RUNTIME_HOST_KEY_DIR" "$SANDBOX_DROPLET_IP" \
+    DIGITALOCEAN_SSH_VERIFY ||
+    sandbox_die "could not pin the droplet's host key, so nothing would establish that the machine answering is the one that was created"
 }
 
 # Prints "<id> <address>" for the droplet this run would use, and nothing when
-# there is none. The tag narrows the search to droplets this wrapper created, so
-# a machine of the operator's that happens to share the name is not adopted.
+# there is none.
 digitalocean_find_worker() {
-  doctl compute droplet list --tag-name "$DIGITALOCEAN_TAG" \
-    --format ID,Name,PublicIPv4 --no-header |
-    awk -v name="$INSTANCE" '$2 == name { print $1, $3; exit }'
+  droplet_find "$DIGITALOCEAN_TAG" "$INSTANCE"
 }
 
 digitalocean_await_worker() {
-  local started waited=0
-  started="$(date +%s)"
-  echo ">>> Waiting for $DIGITALOCEAN_USER@$SANDBOX_DROPLET_IP to answer as a worker"
-
-  # The probe's own errors are discarded while polling. A droplet refuses
-  # connections for the first half-minute of its life, and sixty copies of that
-  # would bury whatever the run says afterwards.
-  until digitalocean_probe_worker 2>/dev/null; do
-    waited=$(($(date +%s) - started))
-    if [[ $waited -ge $DIGITALOCEAN_BOOT_TIMEOUT ]]; then
-      # Shown this once, because why a droplet never answered is in ssh's
-      # message and nowhere else.
-      digitalocean_probe_worker || true
-      sandbox_die "droplet $DIGITALOCEAN_DROPLET_ID did not answer as a worker within ${DIGITALOCEAN_BOOT_TIMEOUT}s; it presented a host key other than the one it was given, or booted something other than the worker image, or never gave the $DIGITALOCEAN_USER account the keys"
-    fi
-    sleep 5
-  done
-
-  echo ">>> Worker ready after $(($(date +%s) - started))s"
+  droplet_await_answer \
+    "$DIGITALOCEAN_USER@$SANDBOX_DROPLET_IP to answer as a worker" \
+    "$DIGITALOCEAN_BOOT_TIMEOUT" 5 digitalocean_probe_worker ||
+    sandbox_die "droplet $DIGITALOCEAN_DROPLET_ID did not answer as a worker within ${DIGITALOCEAN_BOOT_TIMEOUT}s; it presented a host key other than the one it was given, or booted something other than the worker image, or never gave the $DIGITALOCEAN_USER account the keys"
 }
 
 # --reset promises a worker no earlier session has touched. The one thing that
@@ -575,25 +529,14 @@ digitalocean_reset_worker() {
   digitalocean_await_gone "$id"
 }
 
-# DigitalOcean accepts the delete before it stops listing the droplet, and
-# creating in that window would be refused for a machine that is already going
-# away.
 digitalocean_await_gone() {
-  local id="$1" started waited=0 remaining
-  started="$(date +%s)"
-
-  while true; do
-    remaining="$(digitalocean_find_worker)" ||
-      sandbox_die "could not list droplets tagged $DIGITALOCEAN_TAG while waiting for droplet $id to stop being one"
-    # Anything else under this name is a different machine, and refusing to
-    # create beside it is the leftover check's job rather than this one's.
-    [[ ${remaining%% *} == "$id" ]] || return 0
-
-    waited=$(($(date +%s) - started))
-    [[ $waited -lt $DIGITALOCEAN_DELETE_TIMEOUT ]] ||
-      sandbox_die "droplet $id was destroyed but is still listed after ${waited}s, so --reset cannot promise a worker no earlier session has touched"
-    sleep 2
-  done
+  local id="$1" rc=0
+  droplet_await_gone "$DIGITALOCEAN_TAG" "$INSTANCE" "$id" \
+    "$DIGITALOCEAN_DELETE_TIMEOUT" || rc=$?
+  [[ $rc -ne 2 ]] ||
+    sandbox_die "could not list droplets tagged $DIGITALOCEAN_TAG while waiting for droplet $id to stop being one"
+  [[ $rc -eq 0 ]] ||
+    sandbox_die "droplet $id was destroyed but is still listed after ${DIGITALOCEAN_DELETE_TIMEOUT}s, so --reset cannot promise a worker no earlier session has touched"
 }
 
 # Loud but never fatal. This runs from the exit handler, after the account row,
@@ -767,21 +710,11 @@ sandbox_record_ending() {
 # `claude setup-token` runs an interactive browser flow and prints prose around
 # the token, so `$(claude setup-token)` captures the prose too. Only the first
 # line of the value crosses to the guest, which turns into a 401 three minutes
-# and one VM boot later. These checks reject the mangled shapes here instead.
-# Both secrets cross as one line each and are read back in order, so anything
-# that changes a value's line count or its edges desynchronises the pair or
-# arrives subtly wrong. A carriage return is the one that hides best: it
-# survives `read`, is invisible in a terminal, and surfaces as a 401 minutes
-# later with nothing to point at.
+# and one VM boot later. secret_line_fault rejects the mangled shapes here
+# instead, and says which one it found.
 sandbox_check_secret_line() {
-  local name="$1" value="$2"
-
-  [[ $value != *$'\n'* ]] ||
-    sandbox_die "$name spans multiple lines; it holds command output rather than a secret"
-  [[ $value != *$'\r'* ]] ||
-    sandbox_die "$name contains a carriage return; it was captured on a machine using CRLF line endings"
-  [[ $value == "${value#[[:space:]]}" && $value == "${value%[[:space:]]}" ]] ||
-    sandbox_die "$name has leading or trailing whitespace"
+  local fault
+  fault="$(secret_line_fault "$1" "$2")" || sandbox_die "$fault"
 }
 
 sandbox_check_token() {

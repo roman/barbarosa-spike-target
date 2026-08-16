@@ -33,6 +33,10 @@ pkgs.writeShellApplication {
     export SANDBOX_LIMA_YAML='${./lima.yaml}'
     export SPIKE_ACCOUNT='${spike-account}/bin/spike-account'
 
+    ${builtins.readFile ../../../scripts/secret-lib.sh}
+
+    ${builtins.readFile ../../../scripts/droplet-lib.sh}
+
     ${builtins.readFile ./sandbox-lib.sh}
 
     sandbox_main "$@"
