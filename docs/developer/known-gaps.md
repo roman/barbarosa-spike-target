@@ -8,7 +8,10 @@ several entries here are deliberate and will stay. What each one needs is a
 reader who knows it is there before they trust the thing it undermines.
 
 Entries leave when they stop being true, not when someone stops worrying about
-them.
+them. Four left on 2026-08-16, the day they were written: the measurement being
+destroyed with the droplet, the orchestrator having no exit trap, a run allowed
+to outlast the credential that pushes its results, and a lost branch recording
+no reason. They are in `66ad354` if the reasoning is wanted.
 
 ## The tests cannot see the thing that keeps breaking
 
@@ -32,8 +35,10 @@ This is not a hypothetical. Four defects reached real DigitalOcean droplets on
 
 The fourth is the one to remember. Run `spk13-08` recorded `RunFinished` with
 exit code 0 while the session's branch stayed on a worker that was then
-destroyed. The account said `commits: null`, which the row means as "the branch
-never came back" — accurate, and read by nobody.
+destroyed. The account said `commits: null`, and `spike-account --read` renders
+that as "no branch fetched" — so the instrument worked and nobody was looking at
+it. The row now carries the reason as well, which helps the next reader and does
+nothing for the one who is not reading.
 
 `nix/packages/worker-host-key-test.nix` is the only test in this repository that
 boots anything, and it covers one systemd unit. Closing this properly means
@@ -140,55 +145,6 @@ Baking `spike-orchestrate` into the worker image removes it. That costs a new
 image, an upload, an import and a repeat of the boot proof — about ten minutes
 of machine time and a run to confirm it.
 
-## The measurement dies with the droplet
-
-An unattended run answers none of the questions the spike machinery exists to
-ask, and reports success while doing it.
-
-`orchestrate_push_account` builds its commit from one file, `account.jsonl`.
-That row carries the label, the ending, the exit code, the commit count, the
-branch and the worker. It carries no tokens, no `total_cost_usd`, and no window
-reading. `spike-run` writes all of those into `runs/<id>/row.json` beside
-`result.json`, `stderr.log`, `transcript.jsonl` and `ledger.jsonl`;
-`sandbox_pull_capture` brings the lot back to the orchestrator, and
-`orchestrate_retire` then deletes the machine holding it.
-
-So every question S1, SPK11 and SPK12 were built to answer — what did this cost,
-how much of the window did it burn — is unanswerable for any run that was not
-watched. This is the same shape as the lost branch above, one level up: the
-deliverable survives and the evidence about it does not.
-
-The fix is small. Build the account commit from the whole of `$OUT_DIR` with a
-temporary index rather than from one blob.
-
-## Nothing protects the orchestrator's own droplet
-
-`spike-sandbox` guards its worker with `trap sandbox_on_exit EXIT`.
-`spike-orchestrate` has no trap at all. Any exit after it writes its started
-marker — a signal, an out-of-memory kill on a 2 GB single-core box, an unguarded
-failure — leaves the orchestrator and its worker running, with the dispatch long
-gone and *"The laptop is done"* already printed.
-
-The entry above about an operator destroying the machine by hand is the
-deliberate case. This is the machine dying on its own, which nothing covers.
-
-`orchestrate_api` makes it worse by not retrying. A dropped connection makes
-`curl` report `000` and `orchestrate_retire` dies on it, writing its complaint
-to a log on the droplet it just failed to delete.
-
-## A long run loses everything it produced
-
-`SANDBOX_RUN_TIMEOUT` defaults to 7200 seconds. The push credential expires
-after 3600. A run that goes past the hour reaches `orchestrate_push_evidence`
-holding a dead token, the push fails, `orchestrate_main` swallows it with
-`|| true`, and the droplet carrying the branch, the ledger and the log is
-deleted anyway.
-
-`--collect` then shows nothing at all, and that run is indistinguishable from one
-that was never dispatched. The entry above frames the token's hour as a future
-constraint on queueing. It bounds runs today, at half the timeout the wrapper
-already permits.
-
 ## Key handling on the paths that fail
 
 Three smaller things, all on the failure side where nobody looks.
@@ -207,16 +163,6 @@ failures that create the leak are the ones that never report it.
 The worker private key stays on the laptop for the life of the droplet, though
 nothing reads it after `dispatch_give_worker_key`. The host key has to survive
 that long. This one does not.
-
-## A lost branch still reports success
-
-`sandbox_pull_branch` warns and returns 0, so the run's exit status is 0 and
-`sandbox_record_ending` has already written `RunFinished`. The only surviving
-signal is `commits: null` rather than `0` — the distinction this page has already
-called accurate and unread.
-
-The cause of the lost branch is fixed. The shape that made it invisible is not.
-An ending of its own would put it in the field a reader actually looks at.
 
 ## The suites contain assertions that cannot fail
 
