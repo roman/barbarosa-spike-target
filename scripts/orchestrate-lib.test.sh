@@ -182,6 +182,17 @@ git -C "$REPO_DIR" -c commit.gpgsign=false commit -qm seed
 git -C "$REPO_DIR" branch "spike/$LABEL"
 
 printf '{"label":"s1-01","ending":"RunFinished"}\n' >"$OUT_DIR/account.jsonl"
+# What spike-sandbox actually leaves here: the ledger row and a run directory
+# holding the numbers a spike was run to measure.
+printf '{"label":"s1-01"}\n' >"$OUT_DIR/ledger.jsonl"
+mkdir -p "$OUT_DIR/runs/one"
+printf '{"total_cost_usd":0.42,"window_delta":5}' >"$OUT_DIR/runs/one/row.json"
+
+# An exclude rule that reaches a work tree outside the repository. The capture
+# sits beside the clone rather than in it, so .gitignore never applies to it and
+# a case using one would prove nothing; this is the rule that does apply, and
+# the one --force exists to defeat.
+printf 'runs/\n' >"$REPO_DIR/.git/info/exclude"
 
 push_rc=0
 orchestrate_push_evidence >/dev/null 2>&1 || push_rc=$?
@@ -197,10 +208,18 @@ assert_eq "the account carries the row the harness wrote" \
   '{"label":"s1-01","ending":"RunFinished"}' \
   "$(git -C "$TARGET_REPO" show 'barbarosa/account/s1-01:account.jsonl')"
 
-# Built with plumbing, so a reader asking what happened does not have to find
-# the row among a session's own commits.
-assert_eq "the account commit carries nothing but the account" \
-  "account.jsonl" "$(git -C "$TARGET_REPO" ls-tree --name-only barbarosa/account/s1-01)"
+# The whole capture, not the account row alone. spike-run writes the tokens, the
+# cost and the window readings into runs/<id>/row.json, and the machine holding
+# them is deleted seconds later -- so a push of one file reports success while
+# destroying the measurement the spikes exist to take.
+assert_eq "the whole capture is pushed, not just the account row" \
+  "account.jsonl
+ledger.jsonl
+runs" "$(git -C "$TARGET_REPO" ls-tree --name-only barbarosa/account/s1-01)"
+
+assert_eq "including what a run cost" \
+  '{"total_cost_usd":0.42,"window_delta":5}' \
+  "$(git -C "$TARGET_REPO" show 'barbarosa/account/s1-01:runs/one/row.json')"
 assert_eq "and no history behind it" \
   "" "$(git -C "$TARGET_REPO" log --format='%P' -1 barbarosa/account/s1-01)"
 assert_eq "and the working tree is untouched" \
@@ -281,6 +300,51 @@ assert_excludes "a machine that cannot identify itself deletes nothing" \
 assert_excludes "and takes no key off the account either" \
   "account/keys" "$(cat "$api_calls")"
 assert_contains "but says it is still running" "running and billing" "$retire_msg"
+
+# --- The droplet is protected by a trap, not by reaching the end -------------
+#
+# spike-sandbox guards its worker this way and this guarded nothing, so any exit
+# after the started marker -- a signal, the out-of-memory killer on a machine
+# with one core and two gigabytes, an unguarded failure -- left this droplet and
+# its worker running with the dispatch already gone.
+
+# Runs orchestrate_main far enough to arm the trap, then dies the way a signal
+# would. The retirement is recorded rather than performed.
+retire_under() {
+  local kill_after="$1"
+  : >"$api_calls"
+  (
+    set -euo pipefail
+    export CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat-x DIGITALOCEAN_ACCESS_TOKEN=dop_v1_y
+    # shellcheck source=./orchestrate-lib.sh disable=SC1091
+    source "$SCRIPT_DIR/orchestrate-lib.sh"
+    orchestrate_api() { printf '%s %s\n' "$1" "$2" >>"$api_calls"; printf '204'; }
+    orchestrate_own_id() { printf '592838139'; }
+    sleep() { :; }
+    orchestrate_run_job() { eval "$kill_after"; }
+    orchestrate_push_evidence() { :; }
+
+    orchestrate_main --repo "$REPO_DIR" --label s1-03 --task-file t.md \
+      --model sonnet --permission-mode bypassPermissions --max-budget-usd 1 \
+      --target-repo "$TARGET_REPO" --started-marker "$WORK_DIR/started"
+  ) >/dev/null 2>&1 || true
+  cat "$api_calls"
+}
+
+assert_contains "a job that ends normally retires the droplet" \
+  "DELETE droplets/592838139" "$(retire_under ':')"
+
+assert_contains "and so does one that dies partway" \
+  "DELETE droplets/592838139" "$(retire_under 'exit 1')"
+
+# The case the trap exists for. Nothing else in this file would notice it.
+# shellcheck disable=SC2016  # $BASHPID must expand in the shell being killed
+assert_contains "and so does one killed by a signal" \
+  "DELETE droplets/592838139" "$(retire_under 'kill -TERM $BASHPID')"
+
+# Retiring ends in orchestrate_die, which would re-enter the handler.
+assert_eq "the droplet is deleted once, not once per exit" \
+  "1" "$(retire_under ':' | grep -c 'DELETE droplets/')"
 
 printf '\n%d passed, %d failed\n' "$pass_count" "$fail_count"
 if [[ $fail_count -gt 0 ]]; then

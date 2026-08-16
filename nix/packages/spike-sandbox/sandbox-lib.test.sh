@@ -1084,6 +1084,9 @@ rm -f "$runner_body"
 # Only the Lima path created that directory, so any laptop that had ever booted
 # a Lima worker had it already. A droplet does not.
 
+# XDG_STATE_HOME is set inside the subshell on purpose: the case is about a
+# machine that has never had one.
+# shellcheck disable=SC2030,SC2031
 pull_branch_in() {
   (
     set -euo pipefail
@@ -1118,6 +1121,44 @@ assert_eq "the branch comes back on a machine with no state directory yet" \
   "3" "$(pull_branch_in "$fresh_state")"
 assert_eq "and the directory the lock needs is made rather than assumed" \
   "yes" "$([[ -d "$fresh_state/barbarosa" ]] && echo yes)"
+
+# A fetch that fails leaves a row whose ending reads as a success, on a worker
+# about to be destroyed. `spike-account --read` already prints "no branch
+# fetched" from the null count; what was missing was why.
+#
+# The ending is deliberately not changed. It names what stopped the run, and the
+# run was not stopped by this.
+lost_branch="$(
+  (
+    set -euo pipefail
+    XDG_STATE_HOME="$(mktemp -d)"
+    export XDG_STATE_HOME
+    # shellcheck source=../../../scripts/secret-lib.sh disable=SC1091
+    source "$REPO_ROOT/scripts/secret-lib.sh"
+    # shellcheck source=../../../scripts/droplet-lib.sh disable=SC1091
+    source "$REPO_ROOT/scripts/droplet-lib.sh"
+    # shellcheck source=./sandbox-lib.sh disable=SC1091
+    source "$SCRIPT_DIR/sandbox-lib.sh"
+    PROJECT_ROOT="$REPO_ROOT"
+    PROJECT_NAME=barbarosa
+    WORK_BRANCH=spike/lost
+    GUEST_PROJECT_DIR=/guest/project
+    ACCOUNT_WORKER=digitalocean:12345
+    ACCOUNT_ENDING=RunFinished
+    ACCOUNT_COMMITS=""
+    ACCOUNT_DETAIL=""
+    sandbox_guest_url() { printf 'guest:%s' "$1"; }
+    sandbox_git_ssh() { return 1; }
+    sandbox_pull_branch >/dev/null 2>&1
+    printf '%s|%s|%s' "$ACCOUNT_ENDING" "${ACCOUNT_COMMITS:-unset}" "$ACCOUNT_DETAIL"
+  )
+)"
+assert_contains "a lost branch says which worker still has the work" \
+  "digitalocean:12345" "${lost_branch##*|}"
+assert_eq "and leaves the commit count unset rather than zero" \
+  "unset" "$(cut -d'|' -f2 <<<"$lost_branch")"
+assert_eq "and does not rename the ending, which says what stopped the run" \
+  "RunFinished" "$(cut -d'|' -f1 <<<"$lost_branch")"
 
 # --- Summary ----------------------------------------------------------------
 

@@ -258,6 +258,26 @@ assert_contains "a label already on the target repository is refused here" \
 assert_contains "and the reason is the ruleset rather than a preference" \
   "refuses to overwrite" "$out"
 
+# The evidence is pushed after the run, with a credential that dies after an
+# hour. spike-sandbox's own default wait is two hours, so a run allowed to reach
+# it has the droplet holding its branch, its ledger and its log deleted anyway --
+# and then reads as a run that was never dispatched.
+out="$(SANDBOX_RUN_TIMEOUT=7200 BARBAROSA_PUSH_TOKEN=ghs_x dispatch_output "${JOB[@]}")" || true
+assert_contains "a run allowed to outlast its push credential is refused" \
+  "the push credential dies after" "$out"
+assert_contains "and the operator is told what to do about it" \
+  "Lower it" "$out"
+
+# Without a credential there is nothing to outlast, and the operator has already
+# been told the results will die with the droplet.
+out="$(SANDBOX_RUN_TIMEOUT=7200 dispatch_output "${JOB[@]}")" || true
+assert_excludes "a dispatch with no credential is not refused for the timeout" \
+  "the push credential dies after" "$out"
+
+out="$(SANDBOX_RUN_TIMEOUT=notanumber BARBAROSA_PUSH_TOKEN=ghs_x dispatch_output "${JOB[@]}")" || true
+assert_contains "and a timeout that is not a number is refused before it is compared" \
+  "must be a number of seconds" "$out"
+
 # --- A droplet left under this label -----------------------------------------
 
 # DigitalOcean allows duplicate names, so creating beside it would leave this
@@ -300,6 +320,12 @@ assert_contains "and to take it off the account on its way out" \
 # anything, and a failure there is a droplet up, no job, and a timeout that says
 # only that the job never started.
 assert_contains "the orchestrator is built before it is started" "nix build" "$sent"
+
+# Sent rather than left to default: the droplet has no environment of its own
+# for the operator to have set this in, and spike-sandbox's default is twice the
+# credential's life.
+assert_contains "the run's timeout crosses with the job" \
+  "SANDBOX_RUN_TIMEOUT=3000" "$sent"
 assert_contains "and the job runs the store path that build produced" \
   "/nix/store/stub-spike-orchestrate/bin/spike-orchestrate" "$sent"
 

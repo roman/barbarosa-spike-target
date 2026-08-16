@@ -73,7 +73,8 @@ orchestrate_die() {
 # within reach of the token this holds.
 orchestrate_own_id() {
   local id
-  id="$(curl -sf --max-time 10 "$ORCHESTRATE_METADATA_URL")" || return 1
+  id="$(curl -sf --max-time 10 --retry 3 --retry-all-errors --retry-delay 2 \
+    "$ORCHESTRATE_METADATA_URL")" || return 1
   [[ $id =~ ^[0-9]+$ ]] || return 1
   printf '%s' "$id"
 }
@@ -85,10 +86,15 @@ orchestrate_own_id() {
 # to catch on a worker, and it is no more acceptable here.
 #
 # Prints the HTTP status and nothing else.
+# Retried, because the consequence of one dropped connection here is a droplet
+# that bills until a person notices. A failed call prints 000 and the caller
+# treats it as a refusal, and the complaint it writes goes to a log on the
+# machine it just failed to delete.
 orchestrate_api() {
   local method="$1" path="$2"
   printf 'header = "Authorization: Bearer %s"\n' "$DIGITALOCEAN_ACCESS_TOKEN" |
     curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+      --retry 3 --retry-all-errors --retry-delay 2 \
       -K - -X "$method" "$ORCHESTRATE_API/$path"
 }
 
@@ -102,6 +108,24 @@ orchestrate_delete_worker_key() {
   code="$(orchestrate_api DELETE "account/keys/$ORCHESTRATE_SSH_KEY_ID")"
   [[ $code == 204 ]] ||
     orchestrate_log "DigitalOcean answered $code when asked to delete ssh key $ORCHESTRATE_SSH_KEY_ID; it is still on the account" >&2
+}
+
+# Armed once the secrets are in hand, and every exit after that goes through it.
+#
+# spike-sandbox protects its worker with a trap and this protected nothing, so
+# any exit after the marker was written -- a signal, the out-of-memory killer on
+# a machine with one core and two gigabytes, an unguarded failure -- left this
+# droplet and its worker running, with the dispatch already gone and the laptop
+# already told it was finished.
+#
+# Guarded against running twice, because retiring ends in orchestrate_die and
+# that would re-enter the handler.
+ORCHESTRATE_RETIRING=""
+
+orchestrate_on_exit() {
+  [[ -z $ORCHESTRATE_RETIRING ]] || return 0
+  ORCHESTRATE_RETIRING="yes"
+  orchestrate_retire
 }
 
 # Deleting the machine this is running on. The API answers 204 and the process
@@ -187,22 +211,45 @@ orchestrate_push_evidence() {
   return "$rc"
 }
 
-# The account row as a commit of its own, built with plumbing rather than by
-# checking anything out. It lands beside the branch rather than on it, so a
-# reader asking what happened does not have to trust a session's own commits to
+# Everything the run produced, as a commit of its own, built with plumbing rather
+# than by checking anything out. It lands beside the branch rather than on it, so
+# a reader asking what happened does not have to trust a session's own commits to
 # find out.
+#
+# The whole capture and not just the account row. spike-run writes the tokens,
+# the cost and the window readings into runs/<id>/row.json, beside the
+# transcript, the stderr and the ledger; sandbox_pull_capture brings all of it
+# here, and this machine is deleted seconds from now. Pushing one file meant
+# every run nobody watched reported success while destroying the measurement
+# that S1, SPK11 and SPK12 exist to take.
 orchestrate_push_account() {
-  local account="$OUT_DIR/account.jsonl"
-
-  [[ -f $account ]] || {
+  [[ -f "$OUT_DIR/account.jsonl" ]] || {
     orchestrate_log "no account row for $LABEL, which should not be possible" >&2
     return 1
   }
 
-  local blob tree commit
-  blob="$(git -C "$REPO_DIR" hash-object -w -t blob "$account")" || return 1
-  tree="$(printf '100644 blob %s\taccount.jsonl\n' "$blob" |
-    git -C "$REPO_DIR" mktree)" || return 1
+  # An index of its own, so nothing touches the one the working tree uses -- a
+  # job may still be running against it. A path rather than a file: git refuses
+  # an index that exists and is empty, which is what mktemp would hand it.
+  local index tree commit rc=0
+  index="$(mktemp -d)/index"
+
+  # --force because an ignore rule here drops the file it names and says nothing.
+  # The capture sits outside the working tree, so the repository's own .gitignore
+  # does not reach it -- but .git/info/exclude and a global excludes file both
+  # do, and either would silently discard the very files this is rescuing.
+  GIT_INDEX_FILE="$index" git --git-dir="$REPO_DIR/.git" --work-tree="$OUT_DIR" \
+    add --force --all || rc=1
+  [[ $rc -ne 0 ]] ||
+    tree="$(GIT_INDEX_FILE="$index" git --git-dir="$REPO_DIR/.git" \
+      --work-tree="$OUT_DIR" write-tree)" || rc=1
+  rm -f "$index"
+
+  [[ $rc -eq 0 && -n ${tree:-} ]] || {
+    orchestrate_log "could not build a commit from the capture in $OUT_DIR" >&2
+    return 1
+  }
+
   commit="$(git -C "$REPO_DIR" commit-tree "$tree" \
     -m "Account for $LABEL, from an orchestrator that is not the laptop")" || return 1
 
@@ -271,6 +318,14 @@ orchestrate_main() {
 
   orchestrate_check_secrets
 
+  # Armed here rather than earlier: retiring needs the DigitalOcean token, and a
+  # handler that ran before the secrets arrived would fail on an unset variable
+  # instead of deleting anything. Everything that can leave a droplet running
+  # happens after this line.
+  trap orchestrate_on_exit EXIT
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
+
   OUT_DIR="$REPO_DIR-out"
   mkdir -p "$OUT_DIR"
 
@@ -290,5 +345,7 @@ orchestrate_main() {
   orchestrate_run_job || true
   orchestrate_push_evidence || true
 
-  orchestrate_retire
+  # Retiring is the exit handler's job, on this path as much as on the ones that
+  # do not reach here. Calling it directly as well would be a second way to do
+  # the same thing, and the two would drift.
 }

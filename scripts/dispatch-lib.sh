@@ -45,6 +45,17 @@ DISPATCH_BOOT_TIMEOUT="${BARBAROSA_ORCHESTRATOR_BOOT_TIMEOUT:-300}"
 # with one core, so this is minutes rather than seconds.
 DISPATCH_START_TIMEOUT="${BARBAROSA_ORCHESTRATOR_START_TIMEOUT:-600}"
 
+# How long a run may take, given that its results are pushed with a credential
+# that dies after an hour.
+#
+# spike-sandbox defaults to 7200s, which is twice that. A run that goes past the
+# hour reaches the push holding a dead token, the push fails, and the droplet
+# carrying the branch, the ledger and the log is deleted anyway -- leaving a run
+# indistinguishable from one that was never dispatched. 3000 leaves ten minutes
+# for the collection and the two pushes.
+DISPATCH_CREDENTIAL_LIFE=3600
+DISPATCH_RUN_TIMEOUT="${SANDBOX_RUN_TIMEOUT:-3000}"
+
 # The options that check the orchestrator against the key this laptop chose for
 # it. Empty until a droplet has been created.
 declare -a DISPATCH_SSH_VERIFY=(
@@ -400,6 +411,10 @@ EOF
       export ORCHESTRATE_SSH_KEY_ID=$(printf %q "$DISPATCH_SSH_KEY_ID")
       export SANDBOX_DROPLET_IMAGE=$(printf %q "$BARBAROSA_ORCHESTRATOR_IMAGE")
       export SANDBOX_DROPLET_SSH_KEYS=$(printf %q "$DISPATCH_SSH_KEY_ID")
+      # Sent rather than left to default. spike-sandbox's own default is twice
+      # the push credential's life, and the droplet has no environment of its
+      # own for the operator to have set this in.
+      export SANDBOX_RUN_TIMEOUT=$(printf %q "$DISPATCH_RUN_TIMEOUT")
       # All three streams redirected, which is what lets this ssh command return
       # instead of waiting on a pipe the child still holds open.
       setsid bash $(printf %q "$DISPATCH_RUNNER") \
@@ -550,6 +565,17 @@ dispatch_preflight() {
   if git ls-remote --exit-code --heads "$DISPATCH_TARGET_REPO" \
     "barbarosa/work/$label" >/dev/null 2>&1; then
     dispatch_die "'barbarosa/work/$label' is already on $DISPATCH_TARGET_REPO, and the ruleset there refuses to overwrite it. Pick another --label"
+  fi
+
+  # Refused here rather than discovered on a droplet. The evidence is pushed
+  # after the run, with a credential that expires in an hour, and a wrapper
+  # allowed to wait longer than that deletes the machine holding the branch, the
+  # ledger and the log -- so the run leaves nothing and reads as one that was
+  # never dispatched.
+  [[ $DISPATCH_RUN_TIMEOUT =~ ^[0-9]+$ ]] ||
+    dispatch_die "SANDBOX_RUN_TIMEOUT must be a number of seconds, got: $DISPATCH_RUN_TIMEOUT"
+  if [[ -n ${BARBAROSA_PUSH_TOKEN:-} && $DISPATCH_RUN_TIMEOUT -ge $DISPATCH_CREDENTIAL_LIFE ]]; then
+    dispatch_die "SANDBOX_RUN_TIMEOUT is ${DISPATCH_RUN_TIMEOUT}s and the push credential dies after ${DISPATCH_CREDENTIAL_LIFE}s. A run that outlasts it has its results deleted with the droplet. Lower it, or dispatch without BARBAROSA_PUSH_TOKEN and collect from the droplet yourself"
   fi
 
   # Checked before either crosses. They travel as one line each and are read

@@ -1064,7 +1064,14 @@ sandbox_pull_branch() {
   if [[ $rc -ne 0 ]]; then
     echo "warning: could not fetch '$WORK_BRANCH' from the worker" >&2
     # ACCOUNT_COMMITS stays unset, so the account says the branch never came
-    # back rather than that it came back empty. Those are different outcomes.
+    # back rather than that it came back empty. Those are different outcomes,
+    # and `spike-account --read` prints the first as "no branch fetched".
+    #
+    # The ending is left alone. It names what stopped the run, and the run was
+    # not stopped by this -- it had already finished. What was missing was the
+    # reason, on a row whose ending reads as a success and whose worker is about
+    # to be destroyed.
+    ACCOUNT_DETAIL="could not fetch '$WORK_BRANCH' from $ACCOUNT_WORKER; the work was left on it"
     return
   fi
 
