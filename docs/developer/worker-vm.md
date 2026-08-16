@@ -37,11 +37,33 @@ who has to take over, and the means to bring one up and tear one down.
 Everything outside the two provider sections in `sandbox-lib.sh` is written
 against those.
 
-The droplet provider drives a machine that already exists. Creating and
-destroying one is still done by hand with `doctl`, which is why `--reset` is
-refused rather than skipped under that provider: the flag promises a worker no
-earlier session has touched, and quietly returning a reused droplet would look
-exactly like a fresh one.
+The droplet provider creates a machine for the run and destroys it when the run
+ends. It destroys only what it created: setting `SANDBOX_DROPLET_IP` points the
+wrapper at a droplet the operator made, and that one is neither created nor
+removed. Creating needs `SANDBOX_DROPLET_IMAGE` and `SANDBOX_DROPLET_SSH_KEYS`,
+neither of which has a default — the wrong image runs a session on something
+that is not a worker, and a droplet with no key answers nobody.
+
+`--reset` follows from that ownership. A droplet the wrapper creates is one no
+earlier session has touched, so the flag asks for nothing new. The operator's is
+refused rather than skipped, because quietly returning a reused droplet would
+look exactly like a fresh one.
+
+A Lima VM costs nothing to leave running. A droplet bills by the hour, and a
+wrapper that is killed outright runs no exit handler, so every droplet it
+creates carries the tag `barbarosa-worker`:
+
+```
+doctl compute droplet list --tag-name barbarosa-worker
+doctl compute droplet delete --tag-name barbarosa-worker --force
+```
+
+Two consequences of creating rather than adopting. A run is accounted against
+the droplet id instead of the address, since DigitalOcean recycles addresses and
+two machines weeks apart would otherwise read as one worker. And `--warm` hands
+the droplet over instead of destroying it, printing the `SANDBOX_DROPLET_IP` to
+reuse and the command to remove it — leaving a prepared worker behind is what
+warming is for.
 
 Several things differ under a droplet and are worth knowing.
 
@@ -55,12 +77,11 @@ repository. The module gives `worker` the same keys from the same metadata, and
 the wrapper connects as it. Lima never needed this because its guest is already
 an ordinary user.
 
-That account has less than Lima's guest user does: nixos-lima puts its user in
-`wheel` with passwordless sudo and makes it a trusted Nix user, and `worker` is
-none of those. Nothing the wrapper does needs them — an untrusted user evaluates
-and builds through the daemon, and `nix.settings.experimental-features` is
-system-wide — but it does mean a task that reaches for `sudo` will pass under
-Lima and fail on a droplet.
+That account has what Lima's guest user has: `wheel`, passwordless sudo, and
+trust from the Nix daemon. Matching them is deliberate. The containment is the
+worker rather than the account inside it, and a session that wrecks its guest
+costs a droplet — so a task that reaches for `sudo` behaves the same on either
+provider instead of passing under Lima and failing on a droplet.
 
 That user's home is `/home/worker` rather than a suffixed Lima home, which is
 why the wrapper asks the guest for `$HOME` instead of computing it.

@@ -215,3 +215,38 @@ What is left on this ticket is no longer about the worker. The dispatcher still
 runs nowhere but this laptop, and every run so far was started by hand and
 watched by an awake machine, so the start time in every account row is this
 laptop's. A17 and RSK4 are where they were.
+
+**2026-08-16T00:41:06Z**
+
+The wrapper now creates its own droplet and destroys it when the run ends, proved
+on 2026-08-15 with four droplets; evidence in
+docs/spikes/spk13-do-worker-boot-proof.md. It destroys only what it created:
+SANDBOX_DROPLET_IP still points it at a droplet the operator made, and that one it
+leaves alone. Creating takes SANDBOX_DROPLET_IMAGE and SANDBOX_DROPLET_SSH_KEYS,
+neither defaulted, because the wrong image runs a session on a machine that is not
+a worker and a droplet without a key can only be destroyed. Every droplet it
+creates carries the tag barbarosa-worker, so the ones a killed wrapper leaves
+behind can be found without knowing their names.
+
+This closes three of the gaps the transport work left open. The account records
+the droplet id rather than the address, which DigitalOcean recycles, so two
+machines weeks apart no longer read as one worker. A droplet no longer outlives
+its run, so per-label clones cannot accumulate to ENOSPC. And --reset is honoured
+rather than refused: the one thing that can break its promise on a created droplet
+is a machine an earlier run left running, and removing that is what the flag now
+does.
+
+Two decisions came out of the runs rather than the design. DigitalOcean allows
+duplicate droplet names, so a leftover under this label cannot be told from the
+one about to be created; adopting the older one would drive and then destroy the
+wrong machine and leave the new one billing, so a leftover stops the run instead.
+And --warm and --attach are refused for a droplet the wrapper would create,
+because both need a worker that outlives one run. spike-batch warms every label
+before running any of them, so without that refusal a batch under this provider
+would have created N droplets, handed them all over, and failed every run.
+
+Untouched still: the dispatcher, and the lid. Every one of these runs was started
+by hand from this laptop. Also worth knowing: doctl is deliberately absent from
+the package's runtimeInputs, because it carries the DigitalOcean token and the one
+on the operator's PATH is a wrapper that supplies it -- bundling a bare doctl
+shadows that wrapper and authenticates as nobody.

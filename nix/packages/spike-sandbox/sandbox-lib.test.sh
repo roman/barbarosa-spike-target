@@ -96,7 +96,12 @@ run_sandbox() {
 
     # Every stub below is called by the sourced library rather than from this
     # file, and ACCOUNT_COMMITS is read by its exit handler.
-    sandbox_prepare_worker() { :; }
+    #
+    # Preparation is stubbed for every case except the ones about bringing a
+    # worker up, which is the behaviour they are there to exercise.
+    if [[ -z ${STUB_REAL_PREPARE:-} ]]; then
+      sandbox_prepare_worker() { :; }
+    fi
     sandbox_pull_capture() { return "${STUB_CAPTURE_RC:-0}"; }
     sandbox_pull_branch() { ACCOUNT_COMMITS="${STUB_COMMITS:-0}"; }
     sandbox_seed_project() { return "${STUB_SEED_RC:-0}"; }
@@ -109,6 +114,45 @@ run_sandbox() {
     # Calls are told apart by content rather than by call order, which survives
     # the wrapper being reordered: `setsid` appears only in the launch, and
     # `.exit_code` only in the wait.
+    # Records every doctl call and reaches DigitalOcean in none of them. A
+    # function rather than a script on PATH, because `command -v` finds a
+    # function too and that is what the provider check asks.
+    #
+    # A droplet is listed only once a create has happened, so one stub answers
+    # both the question the wrapper asks before creating -- is one left from an
+    # earlier run -- and the read-back it makes afterwards.
+    stub_created="$SHIM_DIR/created.$BASHPID"
+    rm -f "$stub_created"
+    [[ -z ${STUB_DROPLET_EXISTS:-} ]] || : >"$stub_created"
+    doctl() {
+      printf '%s\n' "$*" >>"${STUB_DOCTL_LOG:-/dev/null}"
+      case "$*" in
+        *"droplet create"*)
+          [[ -n ${STUB_CREATE_LEAVES_NOTHING:-} ]] || : >"$stub_created"
+          return "${STUB_CREATE_RC:-0}"
+          ;;
+        *"droplet list"*)
+          [[ -e $stub_created ]] || return 0
+          # The columns doctl prints, in the order the wrapper asks for them.
+          # INSTANCE is read at call time, so the row names whichever label the
+          # case is running under.
+          printf '%s    %s    %s\n' "${STUB_DROPLET_ID:-12345}" "$INSTANCE" \
+            "${STUB_DROPLET_ADDRESS-198.51.100.9}"
+          ;;
+        *"droplet delete"*)
+          # A destroyed droplet stops being listed, which is what lets --reset
+          # clear a leftover and then create in its place.
+          [[ -n ${STUB_DELETE_RC:-} ]] || rm -f "$stub_created"
+          return "${STUB_DELETE_RC:-0}"
+          ;;
+      esac
+    }
+
+    # The readiness probe reaches the droplet through the provider's own ssh
+    # rather than through sandbox_ssh, so ssh itself is shadowed: without this a
+    # droplet case would open a connection to an address nobody owns.
+    ssh() { return "${STUB_PROBE_RC:-0}"; }
+
     sandbox_ssh() {
       # Order matters: the launch command names the runner script too, so the
       # setsid arm has to win before the runner-write arm is considered.
@@ -518,6 +562,8 @@ provider_probe() {
     if [[ -z $provider ]]; then
       unset SANDBOX_PROVIDER
     else
+      # The subshell is what keeps one case's provider out of the next one's.
+      # shellcheck disable=SC2030
       export SANDBOX_PROVIDER="$provider"
     fi
     export SANDBOX_DROPLET_IP=198.51.100.7
@@ -614,28 +660,246 @@ assert_eq "and the refusal is accounted for" "RunNeverStarted" "$(jq -r .ending 
 assert_contains "and the reason names the setting" "SANDBOX_PROVIDER" "$(jq -r .detail <<<"$row")"
 rm -rf "$out_dir"
 
-# The address is the whole of what this provider knows about its worker. Without
-# it there is nothing to fall back on, and a default would be someone else's
-# machine.
+# Without an address the wrapper creates its own droplet, and creating one needs
+# to be told what to create it from. A default image would be a guess at which
+# machine to start, and the wrong guess is indistinguishable downstream from a
+# run that did nothing.
 out_dir="$(mktemp -d)"
 rc=0
 STUB_KEEP_PROVIDER=yes SANDBOX_PROVIDER=digitalocean SANDBOX_DROPLET_IP='' \
-  run_sandbox_clean --label acct-noaddress --out-dir "$out_dir" || rc=$?
-assert_eq "digitalocean without an address is refused" "2" "$rc"
+  SANDBOX_DROPLET_IMAGE='' SANDBOX_DROPLET_SSH_KEYS=07:0a \
+  run_sandbox_clean --label acct-noimage --out-dir "$out_dir" || rc=$?
+assert_eq "creating a droplet without an image is refused" "2" "$rc"
 row="$(row_of "$out_dir")" || row=""
 assert_eq "and reads as a run that never happened" "RunNeverStarted" "$(jq -r .ending <<<"$row")"
-assert_contains "and the reason names the address" "SANDBOX_DROPLET_IP" "$(jq -r .detail <<<"$row")"
+assert_contains "and the reason names the image" "SANDBOX_DROPLET_IMAGE" "$(jq -r .detail <<<"$row")"
 rm -rf "$out_dir"
 
-# --reset promises a worker no earlier session has touched. This provider cannot
-# yet deliver that, and a silent no-op would hand back a reused droplet while the
-# operator believed it was fresh -- the same shape of failure as a run that never
-# started reading as a pass.
+# A droplet created without a key is unreachable over SSH and can only be
+# destroyed, so the run is refused before the bill starts rather than after.
+out_dir="$(mktemp -d)"
+rc=0
+STUB_KEEP_PROVIDER=yes SANDBOX_PROVIDER=digitalocean SANDBOX_DROPLET_IP='' \
+  SANDBOX_DROPLET_IMAGE=241283645 SANDBOX_DROPLET_SSH_KEYS='' \
+  run_sandbox_clean --label acct-nokey --out-dir "$out_dir" || rc=$?
+assert_eq "creating a droplet without an ssh key is refused" "2" "$rc"
+row="$(row_of "$out_dir")" || row=""
+assert_contains "and the reason names the key" "SANDBOX_DROPLET_SSH_KEYS" "$(jq -r .detail <<<"$row")"
+rm -rf "$out_dir"
+
+# --- A droplet the wrapper creates and destroys -----------------------------
+#
+# A Lima VM is created by limactl and outlives its run at no cost. A droplet
+# bills by the hour, so the wrapper creates one for the run and destroys it on
+# the way out. It destroys only what it created: a droplet named by
+# SANDBOX_DROPLET_IP belongs to the operator, and taking it away is not the
+# wrapper's to do.
+#
+# These cases drive the real preparation rather than stubbing it, since bringing
+# a worker up and taking it down is what they are about.
+
+run_sandbox_droplet() {
+  (
+    export STUB_REAL_PREPARE=yes STUB_KEEP_PROVIDER=yes
+    # Set inside the subshell so the cases after this section still run under
+    # the default provider, the way a plain invocation does.
+    # shellcheck disable=SC2031
+    export SANDBOX_PROVIDER=digitalocean
+    export SANDBOX_DROPLET_IMAGE=241283645
+    export SANDBOX_DROPLET_SSH_KEYS=07:0a:af:c3
+    run_sandbox_clean "$@"
+  )
+}
+
+out_dir="$(mktemp -d)"
+doctl_log="$(mktemp)"
+STUB_DOCTL_LOG="$doctl_log" STUB_EXIT_CODE=0 \
+  run_sandbox_droplet --label acct-create --out-dir "$out_dir" || true
+calls="$(cat "$doctl_log")"
+row="$(row_of "$out_dir")" || row=""
+
+assert_contains "a run with no address given creates a droplet" \
+  "droplet create barbarosa-worker-acct-create" "$calls"
+assert_contains "from the image it was told to use" "--image 241283645" "$calls"
+assert_contains "and waits for it rather than racing the boot" "--wait" "$calls"
+assert_contains "tagged, so a droplet a crash leaves behind can be found" \
+  "--tag-name barbarosa-worker" "$calls"
+assert_contains "and destroys it on the way out" "droplet delete 12345" "$calls"
+# The account is the instrument every guard is read with, and DigitalOcean
+# recycles addresses between droplets: two machines weeks apart would otherwise
+# record as one worker.
+assert_eq "the run is accounted against the droplet id, not its address" \
+  "digitalocean:12345" "$(jq -r .worker <<<"$row")"
+rm -f "$doctl_log"; rm -rf "$out_dir"
+
+# A droplet the operator named is theirs. Creating a second one would bill twice
+# and run somewhere they were not looking; destroying theirs would take away a
+# machine they may still want.
+out_dir="$(mktemp -d)"
+doctl_log="$(mktemp)"
+STUB_DOCTL_LOG="$doctl_log" STUB_EXIT_CODE=0 SANDBOX_DROPLET_IP=198.51.100.7 \
+  run_sandbox_droplet --label acct-given --out-dir "$out_dir" || true
+calls="$(cat "$doctl_log")"
+assert_excludes "a droplet the operator named is not created again" "droplet create" "$calls"
+assert_excludes "and is not destroyed either" "droplet delete" "$calls"
+assert_eq "and is accounted against the address, which is all that names it" \
+  "digitalocean:198.51.100.7" "$(jq -r .worker <"$out_dir/account.jsonl")"
+rm -f "$doctl_log"; rm -rf "$out_dir"
+
+# A create that reports failure can still have left a droplet running -- doctl
+# waits on the create action, and losing that wait does not undo the machine. A
+# droplet that exists and is recorded nowhere bills until somebody notices.
+out_dir="$(mktemp -d)"
+doctl_log="$(mktemp)"
+rc=0
+STUB_DOCTL_LOG="$doctl_log" STUB_CREATE_RC=1 \
+  run_sandbox_droplet --label acct-createfail --out-dir "$out_dir" || rc=$?
+calls="$(cat "$doctl_log")"
+row="$(row_of "$out_dir")" || row=""
+assert_eq "a failed create stops the run" "2" "$rc"
+assert_eq "and reads as a run that never happened" "RunNeverStarted" "$(jq -r .ending <<<"$row")"
+assert_contains "the droplet it left behind is still destroyed" "droplet delete 12345" "$calls"
+rm -f "$doctl_log"; rm -rf "$out_dir"
+
+# The same failure with nothing left running has nothing to destroy, and must
+# say so rather than delete an empty id.
+out_dir="$(mktemp -d)"
+doctl_log="$(mktemp)"
+STUB_DOCTL_LOG="$doctl_log" STUB_CREATE_RC=1 STUB_CREATE_LEAVES_NOTHING=yes \
+  run_sandbox_droplet --label acct-createnothing --out-dir "$out_dir" || true
+calls="$(cat "$doctl_log")"
+assert_excludes "a create that left nothing destroys nothing" "droplet delete" "$calls"
+assert_contains "and the reason names the create" "create" \
+  "$(jq -r .detail <"$out_dir/account.jsonl")"
+rm -f "$doctl_log"; rm -rf "$out_dir"
+
+# DigitalOcean allows two droplets to share a name, so a droplet left by an
+# earlier run under this label cannot be told apart from the one about to be
+# created. Adopting the older one would drive the wrong machine and destroy the
+# wrong machine, leaving the new one billing.
+out_dir="$(mktemp -d)"
+doctl_log="$(mktemp)"
+rc=0
+STUB_DOCTL_LOG="$doctl_log" STUB_DROPLET_EXISTS=yes \
+  run_sandbox_droplet --label acct-leftover --out-dir "$out_dir" || rc=$?
+calls="$(cat "$doctl_log")"
+assert_eq "a droplet left under this name stops the run" "2" "$rc"
+assert_excludes "rather than a second one being created beside it" "droplet create" "$calls"
+assert_excludes "or the older one being taken for this run's" "droplet delete" "$calls"
+assert_contains "and the reason names the droplet to deal with" "12345" \
+  "$(jq -r .detail <"$out_dir/account.jsonl")"
+rm -f "$doctl_log"; rm -rf "$out_dir"
+
+# A droplet is active before it is reachable: the boot proof measured 44 seconds
+# between the two. Giving up has to destroy it, or the wrapper walks away from a
+# machine it started.
+out_dir="$(mktemp -d)"
+doctl_log="$(mktemp)"
+STUB_DOCTL_LOG="$doctl_log" STUB_PROBE_RC=1 SANDBOX_DROPLET_BOOT_TIMEOUT=0 \
+  run_sandbox_droplet --label acct-neverready --out-dir "$out_dir" || true
+calls="$(cat "$doctl_log")"
+row="$(row_of "$out_dir")" || row=""
+assert_eq "a droplet that never answers is not a run" "RunNeverStarted" "$(jq -r .ending <<<"$row")"
+assert_contains "and it is destroyed rather than left running" "droplet delete 12345" "$calls"
+# The row is read to find out which machine a failure happened on, and a run
+# that died bringing the droplet up is the case that has one to name.
+assert_eq "and the row names the droplet that would not answer" "digitalocean:12345" \
+  "$(jq -r .worker <<<"$row")"
+rm -f "$doctl_log"; rm -rf "$out_dir"
+
+# The row is what the run is read by, and a destroy that fails is loud but not
+# fatal. Losing the row to it would cost the answer as well as the money.
+out_dir="$(mktemp -d)"
+STUB_DELETE_RC=1 STUB_EXIT_CODE=0 \
+  run_sandbox_droplet --label acct-nodestroy --out-dir "$out_dir" || true
+row="$(row_of "$out_dir")" || row=""
+assert_eq "a destroy that fails does not cost the account row" "RunFinished" "$(jq -r .ending <<<"$row")"
+rm -rf "$out_dir"
+
+# A droplet with no address is unreachable, and this is a failure after the
+# machine exists rather than before it.
+out_dir="$(mktemp -d)"
+doctl_log="$(mktemp)"
+STUB_DOCTL_LOG="$doctl_log" STUB_DROPLET_ADDRESS='' \
+  run_sandbox_droplet --label acct-noipyet --out-dir "$out_dir" || true
+calls="$(cat "$doctl_log")"
+assert_contains "a droplet with no address is destroyed rather than kept" \
+  "droplet delete 12345" "$calls"
+assert_contains "and the reason says the address is what is missing" "address" \
+  "$(jq -r .detail <"$out_dir/account.jsonl")"
+rm -f "$doctl_log"; rm -rf "$out_dir"
+
+# The most expensive failure this feature has: the wrapper is killed while a
+# droplet it created is running. Nothing else stops that droplet.
+out_dir="$(mktemp -d)"
+doctl_log="$(mktemp)"
+pidfile="$(mktemp)"
+launched="$(mktemp -u)"
+{
+  SANDBOX_TEST_PIDFILE="$pidfile" STUB_LAUNCHED_FILE="$launched" \
+    STUB_DOCTL_LOG="$doctl_log" STUB_EXIT_CODE="" \
+    SANDBOX_POLL_INTERVAL=1 SANDBOX_RUN_TIMEOUT=60 \
+    run_sandbox_droplet --label acct-killed --out-dir "$out_dir" &
+  job=$!
+  for _ in $(seq 1 100); do
+    [[ -e $launched && -s $pidfile ]] && break
+    sleep 0.1
+  done
+  sleep 1
+  kill -TERM "$(cat "$pidfile")" || true
+  wait "$job" || true
+} 2>/dev/null
+rm -f "$pidfile" "$launched"
+assert_contains "a wrapper killed mid-run still destroys its droplet" \
+  "droplet delete 12345" "$(cat "$doctl_log")"
+rm -f "$doctl_log"; rm -rf "$out_dir"
+
+# Both of these need a worker that outlives one run. A droplet created here is
+# brought up for this run and destroyed with it, so it holds no run to rejoin
+# and no later run to be ready for -- and creating one to answer either would
+# bill for a machine that could not do what was asked.
+for flag in --warm --attach; do
+  out_dir="$(mktemp -d)"
+  doctl_log="$(mktemp)"
+  rc=0
+  STUB_DOCTL_LOG="$doctl_log" \
+    run_sandbox_droplet --label "acct-nokeep${flag#--}" --out-dir "$out_dir" "$flag" || rc=$?
+  assert_eq "$flag is refused for a droplet created per run" "2" "$rc"
+  assert_excludes "and no droplet is created to answer it" "droplet create" "$(cat "$doctl_log")"
+  rm -f "$doctl_log"; rm -rf "$out_dir"
+done
+
+# The refusal has to send the operator to the flag they typed. Read off the
+# attach case, because warming is not a run and so writes no row to read.
+out_dir="$(mktemp -d)"
+run_sandbox_droplet --label acct-nokeepname --out-dir "$out_dir" --attach || true
+assert_contains "and the refusal names the flag that was typed" "--attach" \
+  "$(jq -r .detail <"$out_dir/account.jsonl")"
+rm -rf "$out_dir"
+
+# --reset promises a worker no earlier session has touched, and the one thing
+# that can break that promise is a droplet a killed wrapper left running under
+# this label. Removing it is what the flag is for.
+out_dir="$(mktemp -d)"
+doctl_log="$(mktemp)"
+STUB_DOCTL_LOG="$doctl_log" STUB_DROPLET_EXISTS=yes STUB_EXIT_CODE=0 \
+  run_sandbox_droplet --label acct-resetleft --out-dir "$out_dir" --reset || true
+calls="$(cat "$doctl_log")"
+assert_contains "a reset destroys the droplet left under this label" \
+  "droplet delete 12345" "$calls"
+assert_contains "and creates the one the run uses in its place" "droplet create" "$calls"
+assert_eq "so the run happens rather than being refused" "RunFinished" \
+  "$(jq -r .ending <"$out_dir/account.jsonl")"
+rm -f "$doctl_log"; rm -rf "$out_dir"
+
+# The operator's droplet is a different matter: the wrapper cannot promise it is
+# untouched and will not destroy it, so it says so rather than reusing one the
+# operator believes was replaced.
 out_dir="$(mktemp -d)"
 rc=0
 STUB_KEEP_PROVIDER=yes SANDBOX_PROVIDER=digitalocean SANDBOX_DROPLET_IP=198.51.100.7 \
   run_sandbox_clean --label acct-doreset --out-dir "$out_dir" --reset || rc=$?
-assert_eq "a reset this provider cannot honour is refused" "2" "$rc"
+assert_eq "a reset of the operator's droplet is refused" "2" "$rc"
 row="$(row_of "$out_dir")" || row=""
 assert_eq "and reads as a run that never happened" "RunNeverStarted" "$(jq -r .ending <<<"$row")"
 assert_contains "rather than quietly reusing the droplet" "doctl" "$(jq -r .detail <<<"$row")"

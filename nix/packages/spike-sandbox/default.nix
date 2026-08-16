@@ -8,10 +8,16 @@ in
 pkgs.writeShellApplication {
   name = "spike-sandbox";
 
+  # doctl is deliberately absent. It carries the DigitalOcean token, which is
+  # the operator's rather than this package's, and the one on their PATH is
+  # usually a wrapper that supplies it. Putting a bare doctl here would shadow
+  # that wrapper and authenticate as nobody. sandbox_check_provider refuses the
+  # run when PATH has none.
   runtimeInputs = [
     lima
     pkgs.coreutils
     pkgs.findutils
+    pkgs.gawk
     pkgs.git
     pkgs.gnutar
     pkgs.openssh

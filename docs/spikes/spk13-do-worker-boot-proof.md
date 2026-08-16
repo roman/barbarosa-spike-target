@@ -1,8 +1,8 @@
 # SPK13 — the DigitalOcean worker boots
 
-**Status:** worker half proven · run 2026-08-12
-**Image:** `nixos-worker-25.11.20260706.cd648d6`, DO image id 240833320, sfo3
-**Droplet:** `s-1vcpu-2gb`, id 591794590, alive 236 seconds, destroyed
+**Status:** the worker and its lifecycle are proven · runs 2026-08-12 and 2026-08-15
+**Image:** `nixos-worker-wheel-25.11.20260706.cd648d6`, DO image id 241283645, sfo3
+**Droplets:** `s-1vcpu-2gb` in sfo3; every one created was destroyed, and each destruction verified
 **Image host:** Cloudflare R2, `s3://barbarosa-images` (DO Spaces retired)
 
 The DigitalOcean worker image was proven to build on 2026-08-09 and never proven
@@ -331,6 +331,72 @@ its work arriving back here — the thing `bar-y282` was opened to find out abou
 The droplet was destroyed, and the destruction verified twice and then by a
 direct fetch returning 404.
 
+## The droplet the wrapper makes for itself, on 2026-08-15
+
+Every droplet up to here was created by hand and destroyed by hand, which is
+three commands the operator has to remember at the two moments they are least
+likely to — before a run they are impatient to start, and after one that
+already told them what they wanted to know. A droplet nobody destroys bills at
+$0.0179 an hour until somebody notices, and noticing is the whole failure mode
+SPK11 exists to catch.
+
+The wrapper now creates one for the run and destroys it on the way out. It
+destroys only what it created: `SANDBOX_DROPLET_IP` still points it at a droplet
+the operator made, and that one it neither creates nor removes. Creating needs
+`SANDBOX_DROPLET_IMAGE` and `SANDBOX_DROPLET_SSH_KEYS`, and neither gets a
+default, because the wrong image runs a session on a machine that is not a
+worker and a droplet without a key can only be destroyed.
+
+Three runs, four droplets.
+
+| Droplet | What it was for | End |
+|---------|-----------------|-----|
+| 592712185 | `--warm`, before warming was refused for a created droplet | destroyed by hand |
+| 592712467 | `spk13-03`, create → session → destroy | destroyed by the wrapper, 1m56s after it started |
+| 592714806 | a leftover, made by hand to stand in for a killed wrapper | destroyed by `--reset` |
+| 592714906 | `spk13-04`, created after that reset | destroyed by the wrapper, 1m59s after it started |
+
+`spk13-04` is the one worth reading, because it exercised the whole of it:
+
+```
+>>> Destroying droplet 592714806, left running under 'barbarosa-worker-spk13-04'
+>>> Creating droplet 'barbarosa-worker-spk13-04' (s-1vcpu-2gb in sfo3)
+>>> Droplet 592714906 is up at 137.184.11.224
+>>> Worker ready after 21s
+>>> spk13-04 finished after 64s with exit code 0
+>>> 1 commit(s) on 'spike/spk13-04'
+>>> Destroying droplet 592714906
+```
+
+```json
+{"label":"spk13-04","worker":"digitalocean:592714906",
+ "branch":"spike/spk13-04","started_at":"2026-08-16T00:37:25Z",
+ "ended_at":"2026-08-16T00:38:30Z","ending":"RunFinished","exit_code":0,
+ "commits":1,"detail":null}
+```
+
+The `worker` field is a droplet id rather than an address, and that is the
+change it records. DigitalOcean recycles addresses between droplets, so two
+machines weeks apart were reading as one worker in the account — the instrument
+every other guard is read with was quietly conflating them.
+
+Two decisions came out of the runs rather than out of the design. A droplet left
+under a run's name cannot be told from the one about to be created, because
+DigitalOcean allows duplicate names; adopting the older one would drive and then
+destroy the wrong machine and leave the new one billing. So a leftover stops the
+run, and `--reset` is what removes it — which is the reading of that flag that
+makes it useful here, since the only thing that can break its promise on a
+created droplet is a machine an earlier run left running. And `--warm` and
+`--attach` are refused outright for a droplet the wrapper would create: both
+need a worker that outlives one run, and creating one to answer either bills for
+a machine that cannot do what was asked. `spike-batch` warms every label before
+running any of them, so without that refusal a batch of N under this provider
+would have created N droplets, handed them all over, and then failed every run.
+
+Both droplets that a wrapper created were gone at the end of their run, verified
+by a listing that returned nothing under the tag and by direct fetches returning
+404.
+
 ## What this settles, and what it does not
 
 Settled by the boot run: the image boots, the toolchain is present, the disk
@@ -352,6 +418,11 @@ Settled by the account run: a session dispatched to a droplet does the work and
 the work comes back. The image carries an unprivileged account with the reach
 Lima's guest has, the wrapper reaches it, and the account records a run that
 finished with a commit on its branch.
+
+Settled by the lifecycle runs: no step of a run is done by hand any more. The
+wrapper creates the droplet, waits for it to answer, runs on it, destroys it,
+and clears one an earlier run left behind. The account names the droplet by id
+rather than by an address DigitalOcean will reuse.
 
 Not settled:
 
@@ -380,8 +451,17 @@ URL=$(aws s3 presign s3://barbarosa-images/<name>.qcow2.gz \
 
 doctl compute image create <name> --image-url "$URL" --region sfo3
 # import takes ~9 minutes from R2; poll until status is `available`
-doctl compute droplet create <name> --image <image-id> --size s-1vcpu-2gb \
-  --region sfo3 --ssh-keys <fingerprint> --wait
+```
+
+Making a droplet from that image is no longer part of this. The wrapper does it,
+given the image id and a key:
+
+```
+export SANDBOX_PROVIDER=digitalocean
+export SANDBOX_DROPLET_IMAGE=<image-id>
+export SANDBOX_DROPLET_SSH_KEYS=<fingerprint>
+spike-sandbox --label <label> --task-file <path> --model sonnet \
+  --permission-mode bypassPermissions --max-budget-usd 1
 ```
 
 Two things that cost time. `doctl compute image create` takes no `--format`, so

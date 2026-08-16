@@ -17,9 +17,17 @@
 #   SANDBOX_LIMA_YAML        path to lima.yaml in /nix/store
 #
 # Expected env (set by the user):
-#   CLAUDE_CODE_OAUTH_TOKEN  from `claude setup-token` on the host
-#   SANDBOX_PROVIDER         lima (the default) or digitalocean
-#   SANDBOX_DROPLET_IP       the droplet's public address, under digitalocean
+#   CLAUDE_CODE_OAUTH_TOKEN   from `claude setup-token` on the host
+#   SANDBOX_PROVIDER          lima (the default) or digitalocean
+#   SANDBOX_DROPLET_IP        the address of a droplet the operator created and
+#                             owns. Unset, the wrapper creates one for the run
+#                             and destroys it afterwards.
+#   SANDBOX_DROPLET_IMAGE     image id to create from (`doctl compute image
+#                             list-user`)
+#   SANDBOX_DROPLET_SSH_KEYS  key ids or fingerprints to embed (`doctl compute
+#                             ssh-key list`)
+#   SANDBOX_DROPLET_REGION    region slug, defaulting to sfo3
+#   SANDBOX_DROPLET_SIZE      size slug, defaulting to s-1vcpu-2gb
 
 # One Lima VM per label, so runs with different labels are independent and can
 # be launched together. That is the only way to ask whether the shared rate
@@ -68,8 +76,10 @@ Required:
 Optional:
   --out-dir          Host spike directory (default: $PWD/spikes/s1).
   --reset            Delete the worker first, so the run starts on one no
-                     earlier session has touched. Only the lima provider can
-                     honour this; a droplet is destroyed with doctl.
+                     earlier session has touched. A droplet named by
+                     SANDBOX_DROPLET_IP is the operator's and the flag is
+                     refused for it; otherwise this removes a droplet a killed
+                     wrapper left behind under this label.
   --warm             Build the image, boot the worker and seed the repository,
                      then stop without running the task. Used to take worker
                      setup out of the way before timing concurrent runs.
@@ -78,6 +88,10 @@ Optional:
                      capture and the branch. The job is detached from the
                      connection that started it, so losing that connection
                      costs the wrapper rather than the run.
+
+Both --warm and --attach need a worker that outlives one run, so both are
+refused for a droplet this wrapper would create. Name one with
+SANDBOX_DROPLET_IP to use them.
 
 Requires CLAUDE_CODE_OAUTH_TOKEN in the environment. It is piped to the guest
 over stdin per run, so it stays out of argv and off the worker's disk.
@@ -88,7 +102,15 @@ one. Without it the guest can still commit, and any push to a remote that wants
 authentication fails.
 
 SANDBOX_PROVIDER picks the worker: lima (the default) boots a VM on this
-laptop, digitalocean drives an existing droplet named by SANDBOX_DROPLET_IP.
+laptop, digitalocean creates a droplet from SANDBOX_DROPLET_IMAGE and destroys
+it when the run ends. Set SANDBOX_DROPLET_IP to drive a droplet you created
+instead; the wrapper never destroys one it did not create.
+
+A droplet outliving its wrapper bills by the hour. Every one created here is
+tagged, so the ones a crash left behind are:
+
+  doctl compute droplet list --tag-name barbarosa-worker
+  doctl compute droplet delete --tag-name barbarosa-worker --force
 EOF
 }
 
@@ -121,7 +143,24 @@ sandbox_arm_account() {
 
 sandbox_on_exit() {
   rm -f "${RUNTIME_LIMA_YAML:-}"
+  # errexit is live inside a trap, and a non-zero return from any step here
+  # abandons the rest of it. The row must not be able to cost the teardown, nor
+  # the teardown the row.
+  sandbox_write_account_row || true
+  # Guarded rather than dispatched unconditionally: a wrapper that died because
+  # the provider name was wrong would otherwise call into a function name that
+  # does not exist, and the run's exit status would become the shell's
+  # complaint about it rather than the refusal the caller is owed.
+  [[ -z ${OWNED_WORKER:-} ]] || sandbox_destroy_worker
+}
+
+sandbox_write_account_row() {
   [[ -n ${ACCOUNT_ENDING:-} ]] || return 0
+
+  # The worker this wrapper created takes precedence, because a provider that
+  # creates one learns its identity partway through preparation -- and a run
+  # that died bringing a droplet up has a droplet to name.
+  local worker="${OWNED_WORKER:-${ACCOUNT_WORKER:-}}"
 
   local args=(--out "$ACCOUNT_OUT" --label "$ACCOUNT_LABEL" --ending "$ACCOUNT_ENDING")
   [[ -n $ACCOUNT_STARTED_AT ]] && args+=(--started-at "$ACCOUNT_STARTED_AT")
@@ -129,7 +168,7 @@ sandbox_on_exit() {
   [[ -n $ACCOUNT_COMMITS ]] && args+=(--commits "$ACCOUNT_COMMITS")
   [[ -n $ACCOUNT_DETAIL ]] && args+=(--detail "$ACCOUNT_DETAIL")
   [[ -n ${WORK_BRANCH:-} ]] && args+=(--branch "$WORK_BRANCH")
-  [[ -n ${ACCOUNT_WORKER:-} ]] && args+=(--worker "$ACCOUNT_WORKER")
+  [[ -n $worker ]] && args+=(--worker "$worker")
 
   # A failure to record the run must not also decide its exit status: the
   # run's own outcome is the one the caller is owed.
@@ -151,6 +190,11 @@ sandbox_on_exit() {
 # machine in a data centre.
 SANDBOX_PROVIDER="${SANDBOX_PROVIDER:-lima}"
 
+# The worker id, when this wrapper is the one that brought the worker up. Only
+# then is it torn down again: a machine the operator created is theirs, and a
+# wrapper that removed it would take away something they may still be using.
+OWNED_WORKER=""
+
 sandbox_ssh() { "${SANDBOX_PROVIDER}_ssh" "$@"; }
 sandbox_git_ssh_command() { "${SANDBOX_PROVIDER}_git_ssh_command"; }
 sandbox_guest_url() { "${SANDBOX_PROVIDER}_guest_url" "$1"; }
@@ -158,20 +202,43 @@ sandbox_shell_hint() { "${SANDBOX_PROVIDER}_shell_hint"; }
 sandbox_worker_id() { "${SANDBOX_PROVIDER}_worker_id"; }
 sandbox_prepare_worker() { "${SANDBOX_PROVIDER}_prepare_worker"; }
 sandbox_reset_worker() { "${SANDBOX_PROVIDER}_reset_worker"; }
+sandbox_destroy_worker() { "${SANDBOX_PROVIDER}_destroy_worker"; }
 
 # Checked before anything is built or booted, because choosing the worker is the
 # first thing that can be wrong and the last to announce itself. Every way it
 # fails ends with the wrapper talking to the wrong machine or to none, and from
 # downstream that is indistinguishable from a run that did nothing.
+#
+# The flag argument is empty, or names whichever of --warm and --attach was
+# asked for. Both need a worker that outlives one run, which is a thing only
+# some providers have.
 sandbox_check_provider() {
+  local persistent_worker_flag="$1"
+
   case "$SANDBOX_PROVIDER" in
     lima)
       [[ -n ${SANDBOX_LIMA_YAML:-} ]] ||
         sandbox_die "SANDBOX_LIMA_YAML is unset; the Nix wrapper sets it, so this is a broken install rather than a missing argument"
       ;;
     digitalocean)
-      [[ -n ${SANDBOX_DROPLET_IP:-} ]] ||
-        sandbox_die "SANDBOX_PROVIDER=digitalocean needs SANDBOX_DROPLET_IP, the droplet's public address"
+      command -v doctl >/dev/null ||
+        sandbox_die "SANDBOX_PROVIDER=digitalocean needs doctl on PATH; it is how a droplet is created, found and destroyed"
+      # An address names a droplet that already exists, which needs nothing
+      # else asked of it.
+      [[ -z ${SANDBOX_DROPLET_IP:-} ]] || return 0
+      # A droplet this wrapper creates is brought up for one run and destroyed
+      # with it. There is no run on it to rejoin and no later run for it to be
+      # ready for, and creating one to answer either would bill for a machine
+      # that could not do what was asked.
+      [[ -z $persistent_worker_flag ]] ||
+        sandbox_die "$persistent_worker_flag needs a droplet that outlives one run; name one with SANDBOX_DROPLET_IP"
+      # Neither of these has a default worth guessing at: the wrong image runs
+      # a session on something that is not a worker, and a droplet created
+      # without a key can only be destroyed.
+      [[ -n ${SANDBOX_DROPLET_IMAGE:-} ]] ||
+        sandbox_die "creating a droplet needs SANDBOX_DROPLET_IMAGE, the id of the worker image (\`doctl compute image list-user\`). Set SANDBOX_DROPLET_IP instead to drive a droplet you created yourself"
+      [[ -n ${SANDBOX_DROPLET_SSH_KEYS:-} ]] ||
+        sandbox_die "creating a droplet needs SANDBOX_DROPLET_SSH_KEYS, the ids or fingerprints to embed in it (\`doctl compute ssh-key list\`). A droplet created without one answers nobody"
       ;;
     *)
       sandbox_die "unknown SANDBOX_PROVIDER '$SANDBOX_PROVIDER' (expected lima or digitalocean)"
@@ -211,12 +278,16 @@ lima_prepare_worker() {
   lima_start_vm
 }
 
+# A Lima VM costs nothing to leave running and is reused by the next run under
+# the same label, so this provider never owns the worker it prepares and this is
+# never reached. It exists because the wrapper asks every provider for it.
+lima_destroy_worker() { :; }
+
 # --- Provider: a DigitalOcean droplet ----------------------------------------
 #
-# This drives a droplet that already exists, named by its address. Creating and
-# destroying one is the next piece of SPK13 and slots in at
-# digitalocean_prepare_worker and digitalocean_reset_worker without the rest of
-# this file noticing.
+# A droplet is created for the run and destroyed when it ends. Set
+# SANDBOX_DROPLET_IP to drive one that already exists instead; the wrapper then
+# neither creates nor destroys anything, because that droplet is the operator's.
 
 # This connection is not host-key authenticated, and it carries both secrets.
 # Say that plainly rather than argue it away: a droplet gets a new host key
@@ -240,6 +311,29 @@ DIGITALOCEAN_SSH_OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/nu
 # this account and gives it the same keys; the two names have to agree.
 DIGITALOCEAN_USER="worker"
 
+# Carried by every droplet this wrapper creates, so the ones it failed to
+# destroy can be found without knowing what they were called. A wrapper killed
+# outright runs no exit handler, and the machine it started keeps billing.
+DIGITALOCEAN_TAG="barbarosa-worker"
+
+# Where the boot proof ran, and the size the cost estimate in SPK13 is written
+# against. Both are defaults rather than constants because neither is load
+# bearing: a run in another region measures the same thing.
+DIGITALOCEAN_REGION="${SANDBOX_DROPLET_REGION:-sfo3}"
+DIGITALOCEAN_SIZE="${SANDBOX_DROPLET_SIZE:-s-1vcpu-2gb}"
+
+# A droplet reports active before it answers SSH; the boot proof measured 44
+# seconds between the two. This bounds waiting for that, and expiring destroys
+# the droplet rather than leaving it up.
+DIGITALOCEAN_BOOT_TIMEOUT="${SANDBOX_DROPLET_BOOT_TIMEOUT:-300}"
+
+# The same lag on the way out: DigitalOcean accepts a delete before it stops
+# listing the droplet.
+DIGITALOCEAN_DELETE_TIMEOUT="${SANDBOX_DROPLET_DELETE_TIMEOUT:-60}"
+
+# The droplet this wrapper created, empty when it is driving the operator's.
+DIGITALOCEAN_DROPLET_ID=""
+
 # -T for the reasons lima_ssh gives: no pty, so the token cannot be echoed into
 # the host's scrollback and the capture's tar stream is not translated.
 digitalocean_ssh() {
@@ -261,37 +355,182 @@ digitalocean_shell_hint() {
   printf 'ssh %s@%s' "$DIGITALOCEAN_USER" "$SANDBOX_DROPLET_IP"
 }
 
-# The address, because that is the whole of what identifies this worker. The
-# per-label instance name would be a fiction here: several labels can share one
-# droplet, and naming each of them differently would tell a reader of the
+# The droplet id when this wrapper created the droplet, because DigitalOcean
+# recycles addresses: two machines weeks apart would otherwise record as one
+# worker. An operator's droplet is known by the address they gave and nothing
+# else, and a per-label name would be a fiction there -- several labels can
+# share one droplet, and naming each differently would tell a reader of the
 # account that runs were isolated when they were not.
+#
+# Nothing at all before either is known, so the account says no worker rather
+# than naming an empty one.
 digitalocean_worker_id() {
-  printf 'digitalocean:%s' "$SANDBOX_DROPLET_IP"
+  local id="${DIGITALOCEAN_DROPLET_ID:-${SANDBOX_DROPLET_IP:-}}"
+  [[ -n $id ]] || return 0
+  printf 'digitalocean:%s' "$id"
 }
 
 digitalocean_prepare_worker() {
-  # Checked rather than assumed. Under Lima a worker that will not start fails
-  # loudly at limactl; a droplet is an address that may answer nothing, or may
-  # answer as a machine that is not a worker at all. Either way the first thing
-  # to notice would otherwise be a failed run minutes later.
-  #
-  # The uid is part of the probe because connecting as root is the failure that
-  # hides best: root's keys are the ones DigitalOcean installs, so the
-  # connection succeeds and everything works until Claude Code refuses
-  # bypassPermissions and the run dies with nothing to point at. Answering that
-  # here costs one guest command and names the real reason.
+  # An operator's droplet is expected to be answering already, so a probe that
+  # fails says so at once rather than waiting out a boot that is not happening.
+  if [[ -n ${SANDBOX_DROPLET_IP:-} ]]; then
+    digitalocean_probe_worker ||
+      sandbox_die "$DIGITALOCEAN_USER@$SANDBOX_DROPLET_IP did not answer as an unprivileged barbarosa worker; check the droplet is running, booted the worker image, and holds your key for that account rather than only for root"
+    return 0
+  fi
+
+  digitalocean_create_worker
+  digitalocean_await_worker
+}
+
+# Checked rather than assumed. Under Lima a worker that will not start fails
+# loudly at limactl; a droplet is an address that may answer nothing, or may
+# answer as a machine that is not a worker at all. Either way the first thing to
+# notice would otherwise be a failed run minutes later.
+#
+# The uid is part of the probe because connecting as root is the failure that
+# hides best: root's keys are the ones DigitalOcean installs, so the connection
+# succeeds and everything works until Claude Code refuses bypassPermissions and
+# the run dies with nothing to point at.
+digitalocean_probe_worker() {
   # Single quotes are intentional: the uid wanted is the guest's, so the
   # substitution has to survive to the other end rather than run here.
   # shellcheck disable=SC2016
-  digitalocean_ssh '[ "$(id -u)" -ne 0 ] && command -v nix git claude >/dev/null' ||
-    sandbox_die "$DIGITALOCEAN_USER@$SANDBOX_DROPLET_IP did not answer as an unprivileged barbarosa worker; check the droplet is running, booted the worker image, and holds your key for that account rather than only for root"
+  digitalocean_ssh '[ "$(id -u)" -ne 0 ] && command -v nix git claude >/dev/null'
 }
 
-# Refused rather than skipped. --reset promises a worker no earlier session has
-# touched, and quietly handing back a reused droplet is the failure this spike
-# exists to catch: a guard that was never asked reads exactly like one that held.
+digitalocean_create_worker() {
+  # DigitalOcean lets two droplets share a name, so one left by an earlier run
+  # under this label cannot be told from the one about to be created. Creating
+  # beside it would leave the wrapper driving and then destroying whichever the
+  # listing returned first, and the other billing unnoticed.
+  local leftover
+  leftover="$(digitalocean_find_worker)" ||
+    sandbox_die "could not list droplets tagged $DIGITALOCEAN_TAG, so whether one is already running under '$INSTANCE' is unknown; creating one now could leave a second beside it"
+  [[ -z $leftover ]] ||
+    sandbox_die "a droplet named '$INSTANCE' is already running (id ${leftover%% *}), left by an earlier run. Remove it with --reset, destroy it with \`doctl compute droplet delete ${leftover%% *} --force\`, or point SANDBOX_DROPLET_IP at it to use it"
+
+  echo ">>> Creating droplet '$INSTANCE' ($DIGITALOCEAN_SIZE in $DIGITALOCEAN_REGION)"
+  local create_rc=0
+  doctl compute droplet create "$INSTANCE" \
+    --image "$SANDBOX_DROPLET_IMAGE" \
+    --size "$DIGITALOCEAN_SIZE" \
+    --region "$DIGITALOCEAN_REGION" \
+    --ssh-keys "$SANDBOX_DROPLET_SSH_KEYS" \
+    --tag-name "$DIGITALOCEAN_TAG" \
+    --wait >/dev/null || create_rc=$?
+
+  # Read back from a listing rather than taken from the create's own output, and
+  # read back whether or not the create reported success. Losing the wait does
+  # not undo the machine, and a droplet that exists without being recorded here
+  # is one nothing will ever destroy.
+  local found="" id="" address=""
+  found="$(digitalocean_find_worker)" ||
+    sandbox_die "created a droplet named '$INSTANCE' but could not list droplets tagged $DIGITALOCEAN_TAG to find it, so it is running and nothing here will destroy it. Find it with \`doctl compute droplet list --tag-name $DIGITALOCEAN_TAG\`"
+  # Split with read rather than by trimming the string: command substitution
+  # eats the trailing space of a droplet that has no address yet, which would
+  # otherwise leave the id standing in for one.
+  read -r id address <<<"$found" || true
+
+  if [[ -n $id ]]; then
+    DIGITALOCEAN_DROPLET_ID="$id"
+    OWNED_WORKER="$(digitalocean_worker_id)"
+  fi
+
+  [[ $create_rc -eq 0 ]] ||
+    sandbox_die "could not create a droplet from image $SANDBOX_DROPLET_IMAGE (doctl exited $create_rc)"
+  [[ -n $id ]] ||
+    sandbox_die "doctl reported creating a droplet named '$INSTANCE' but no droplet by that name is tagged $DIGITALOCEAN_TAG"
+  [[ -n $address ]] ||
+    sandbox_die "droplet $id has no public address"
+
+  SANDBOX_DROPLET_IP="$address"
+  echo ">>> Droplet $id is up at $address"
+}
+
+# Prints "<id> <address>" for the droplet this run would use, and nothing when
+# there is none. The tag narrows the search to droplets this wrapper created, so
+# a machine of the operator's that happens to share the name is not adopted.
+digitalocean_find_worker() {
+  doctl compute droplet list --tag-name "$DIGITALOCEAN_TAG" \
+    --format ID,Name,PublicIPv4 --no-header |
+    awk -v name="$INSTANCE" '$2 == name { print $1, $3; exit }'
+}
+
+digitalocean_await_worker() {
+  local started waited=0
+  started="$(date +%s)"
+  echo ">>> Waiting for $DIGITALOCEAN_USER@$SANDBOX_DROPLET_IP to answer as a worker"
+
+  # The probe's own errors are discarded while polling. A droplet refuses
+  # connections for the first half-minute of its life, and sixty copies of that
+  # would bury whatever the run says afterwards.
+  until digitalocean_probe_worker 2>/dev/null; do
+    waited=$(($(date +%s) - started))
+    if [[ $waited -ge $DIGITALOCEAN_BOOT_TIMEOUT ]]; then
+      # Shown this once, because why a droplet never answered is in ssh's
+      # message and nowhere else.
+      digitalocean_probe_worker || true
+      sandbox_die "droplet $DIGITALOCEAN_DROPLET_ID did not answer as a worker within ${DIGITALOCEAN_BOOT_TIMEOUT}s; it booted something other than the worker image, or the keys never reached the $DIGITALOCEAN_USER account"
+    fi
+    sleep 5
+  done
+
+  echo ">>> Worker ready after $(($(date +%s) - started))s"
+}
+
+# --reset promises a worker no earlier session has touched. The one thing that
+# can break that promise here is a droplet an earlier run left running under
+# this label, which a wrapper killed outright does: its exit handler never ran.
+# Removing that is what the flag is for.
+#
+# The operator's droplet cannot be promised and is not this wrapper's to delete,
+# so the flag is refused for it rather than quietly returning a reused machine
+# while they believed it was fresh.
 digitalocean_reset_worker() {
-  sandbox_die "--reset cannot be honoured for a droplet yet; destroy it with \`doctl compute droplet delete\` and create a fresh one"
+  [[ -z ${SANDBOX_DROPLET_IP:-} ]] ||
+    sandbox_die "--reset will not destroy the droplet SANDBOX_DROPLET_IP names, because this wrapper did not create it. Unset SANDBOX_DROPLET_IP to have a fresh droplet created for each run, or destroy this one yourself with \`doctl compute droplet delete\`"
+
+  local leftover id
+  leftover="$(digitalocean_find_worker)" ||
+    sandbox_die "could not list droplets tagged $DIGITALOCEAN_TAG, so --reset cannot promise there is no droplet left running under '$INSTANCE'"
+  [[ -n $leftover ]] || return 0
+
+  id="${leftover%% *}"
+  echo ">>> Destroying droplet $id, left running under '$INSTANCE'"
+  doctl compute droplet delete "$id" --force ||
+    sandbox_die "could not destroy droplet $id, which is still running under '$INSTANCE'"
+  digitalocean_await_gone "$id"
+}
+
+# DigitalOcean accepts the delete before it stops listing the droplet, and
+# creating in that window would be refused for a machine that is already going
+# away.
+digitalocean_await_gone() {
+  local id="$1" started waited=0 remaining
+  started="$(date +%s)"
+
+  while true; do
+    remaining="$(digitalocean_find_worker)" ||
+      sandbox_die "could not list droplets tagged $DIGITALOCEAN_TAG while waiting for droplet $id to stop being one"
+    # Anything else under this name is a different machine, and refusing to
+    # create beside it is the leftover check's job rather than this one's.
+    [[ ${remaining%% *} == "$id" ]] || return 0
+
+    waited=$(($(date +%s) - started))
+    [[ $waited -lt $DIGITALOCEAN_DELETE_TIMEOUT ]] ||
+      sandbox_die "droplet $id was destroyed but is still listed after ${waited}s, so --reset cannot promise a worker no earlier session has touched"
+    sleep 2
+  done
+}
+
+# Loud but never fatal. This runs from the exit handler, after the account row,
+# and a run whose answer is already recorded must not lose it to a failure to
+# tidy up. What the operator needs on that path is the id and the command.
+digitalocean_destroy_worker() {
+  echo ">>> Destroying droplet $DIGITALOCEAN_DROPLET_ID"
+  doctl compute droplet delete "$DIGITALOCEAN_DROPLET_ID" --force ||
+    echo "spike-sandbox: droplet $DIGITALOCEAN_DROPLET_ID is still running and still billing; destroy it with: doctl compute droplet delete $DIGITALOCEAN_DROPLET_ID --force" >&2
 }
 
 sandbox_main() {
@@ -337,7 +576,12 @@ sandbox_main() {
     ACCOUNT_ENDING=""
   fi
 
-  sandbox_check_provider
+  # Named rather than passed as two flags, so the refusal can quote whichever
+  # one the operator typed instead of the other.
+  local persistent_worker_flag=""
+  [[ -z $warm ]] || persistent_worker_flag="--warm"
+  [[ -z $attach ]] || persistent_worker_flag="--attach"
+  sandbox_check_provider "$persistent_worker_flag"
 
   [[ -n ${CLAUDE_CODE_OAUTH_TOKEN:-} ]] || sandbox_die "CLAUDE_CODE_OAUTH_TOKEN is unset; run \`claude setup-token\` on the host"
   sandbox_check_token
@@ -359,7 +603,6 @@ sandbox_main() {
   # found" on exactly the path where the provider name was the thing that was
   # wrong, and that is a row which still has to be written.
   ACCOUNT_WORKER="$(sandbox_worker_id)"
-  echo ">>> Worker: $ACCOUNT_WORKER"
 
   sandbox_preflight "$label" "$task_file"
 
@@ -374,6 +617,12 @@ sandbox_main() {
   # anything the operator wanted kept.
   [[ -n $reset ]] && sandbox_reset_worker
   sandbox_prepare_worker
+
+  # Asked again now that a worker exists, and announced only here. A provider
+  # that creates one has no identity to give before this point, and the account
+  # naming the machine the run happened on is what makes the row worth reading.
+  ACCOUNT_WORKER="$(sandbox_worker_id)"
+  echo ">>> Worker: $ACCOUNT_WORKER"
 
   # Asked rather than assumed, because it differs by provider: Lima appends a
   # .linux or .darwin suffix to the guest home, and a droplet answers with the
