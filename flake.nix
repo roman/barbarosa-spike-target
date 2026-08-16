@@ -37,5 +37,17 @@
         root = ./.;
         importWithInputs = true;
       };
+
+      # nixDir produces no checks output, so this one is wired up by hand. It is
+      # the only test that needs a booted machine. It runs on Linux alone,
+      # because a NixOS VM test needs hardware virtualisation and a darwin
+      # builder provides that only when a linux-builder is attached.
+      perSystem =
+        { config, pkgs, ... }:
+        {
+          checks = inputs.nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+            worker-host-key = config.packages.worker-host-key-test;
+          };
+        };
     };
 }

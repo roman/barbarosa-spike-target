@@ -27,6 +27,7 @@
 `nix/packages/spike-window/default.nix` — Nix package for spike-window.sh
 `nix/packages/spike-window-cache/default.nix` — Nix package for spike-window-cache.sh
 `nix/packages/worker-vm-image.nix` — builds the qcow2 NixOS image for Lima worker VMs
+`nix/packages/worker-host-key-test.nix` — boots the droplet worker in a VM and checks sshd serves the host key it was given
 `docs/handoffs/2026-07-25-1756-barbarosa-design-docs-and-spike-plan.md` — handoff: vision and risk docs written, S1 unblocked
 `docs/spikes/s1-burn-and-ceiling.md` — spike S1 protocol, results, and burn-and-ceiling analysis
 `docs/product-manager/risks-and-spikes.md` — live register: four risks (RSK1 settled), open assumptions A10–A17, spikes SPK7–SPK13
