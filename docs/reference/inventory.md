@@ -76,3 +76,4 @@
 `docs/handoffs/2026-08-12-0059-worker-boots-on-digitalocean-and-the-night-becomes-a-run.md` — handoff: the worker boots on DigitalOcean, image hosting moved to R2, the night metaphor retired
 `docs/spikes/tasks/spk13-01.md` — task for the droplet dispatch runs: one throwaway commit
 `docs/handoffs/2026-08-15-1624-a-session-runs-on-a-droplet-and-the-account-closes.md` — handoff: the provider seam, a session proved on a droplet, the account closed
+`docs/handoffs/2026-08-16-0848-the-droplet-makes-itself-and-proves-who-it-is.md` — handoff: the droplet lifecycle scripted, its host key pinned, a VM test added
