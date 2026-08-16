@@ -1072,6 +1072,53 @@ assert_contains "each run gets its own working tree on the worker" \
   "-two-on-one-c" "$(grep '^cd ' "$runner_body")"
 rm -f "$runner_body"
 
+# --- Bringing the branch back ------------------------------------------------
+#
+# Every case above stubs sandbox_pull_branch, which is how a run reported
+# RunFinished with exit code 0 while its work stayed on a worker that was then
+# destroyed. The fetch is serialized through a lock file, and a redirection onto
+# a path whose directory does not exist fails the subshell before the fetch is
+# attempted -- so the branch never came back and the account said commits: null,
+# truthfully and to nobody's attention.
+#
+# Only the Lima path created that directory, so any laptop that had ever booted
+# a Lima worker had it already. A droplet does not.
+
+pull_branch_in() {
+  (
+    set -euo pipefail
+    export XDG_STATE_HOME="$1"
+    # shellcheck source=../../../scripts/secret-lib.sh disable=SC1091
+    source "$REPO_ROOT/scripts/secret-lib.sh"
+    # shellcheck source=../../../scripts/droplet-lib.sh disable=SC1091
+    source "$REPO_ROOT/scripts/droplet-lib.sh"
+    # shellcheck source=./sandbox-lib.sh disable=SC1091
+    source "$SCRIPT_DIR/sandbox-lib.sh"
+
+    PROJECT_ROOT="$REPO_ROOT"
+    PROJECT_NAME=barbarosa
+    WORK_BRANCH=spike/pull-branch
+    GUEST_PROJECT_DIR=/guest/project
+    ACCOUNT_COMMITS=""
+
+    # The transfer itself is not what is under test here; whether it is reached
+    # is. Counting commits is stubbed the same way, since this repository has no
+    # such branch.
+    sandbox_guest_url() { printf 'guest:%s' "$1"; }
+    sandbox_git_ssh() { return 0; }
+    git() { printf '%s\n' "${STUB_COMMIT_COUNT:-3}"; }
+
+    sandbox_pull_branch >/dev/null 2>&1
+    printf '%s' "$ACCOUNT_COMMITS"
+  )
+}
+
+fresh_state="$(mktemp -d)/never-used"
+assert_eq "the branch comes back on a machine with no state directory yet" \
+  "3" "$(pull_branch_in "$fresh_state")"
+assert_eq "and the directory the lock needs is made rather than assumed" \
+  "yes" "$([[ -d "$fresh_state/barbarosa" ]] && echo yes)"
+
 # --- Summary ----------------------------------------------------------------
 
 printf '\n%d passed, %d failed\n' "$pass_count" "$fail_count"

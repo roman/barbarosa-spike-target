@@ -1047,6 +1047,14 @@ sandbox_pull_branch() {
   # serializing costs nothing worth measuring. The lock is held on a descriptor
   # rather than passed to flock as a command, since the fetch runs through a
   # shell function.
+  # Made here rather than assumed. The lock is a redirection, so a missing
+  # directory fails the whole subshell before the fetch is attempted, and the
+  # run is then recorded as finished with the work still on a worker that is
+  # about to be destroyed. Only the Lima path used to create this, which hid it
+  # on any laptop that had ever run one.
+  mkdir -p "$STATE_DIR" ||
+    echo "warning: could not create $STATE_DIR to serialize the branch fetch" >&2
+
   local rc=0
   (
     flock 9

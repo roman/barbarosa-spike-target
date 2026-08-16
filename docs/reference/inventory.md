@@ -77,3 +77,13 @@
 `docs/spikes/tasks/spk13-01.md` — task for the droplet dispatch runs: one throwaway commit
 `docs/handoffs/2026-08-15-1624-a-session-runs-on-a-droplet-and-the-account-closes.md` — handoff: the provider seam, a session proved on a droplet, the account closed
 `docs/handoffs/2026-08-16-0848-the-droplet-makes-itself-and-proves-who-it-is.md` — handoff: the droplet lifecycle scripted, its host key pinned, a VM test added
+`scripts/droplet-lib.sh` — creating a droplet, pinning the key it will present, and destroying it
+`scripts/droplet-lib.test.sh` — test suite for the droplet primitives
+`scripts/secret-lib.sh` — rejects the secret shapes that break the one-line stdin protocol
+`scripts/dispatch-lib.sh` — starts a job on an orchestrator droplet and stops needing the laptop
+`scripts/dispatch-lib.test.sh` — test suite for what the dispatcher refuses and what it hands over
+`nix/packages/spike-dispatch/default.nix` — Nix package for dispatch-lib.sh; no doctl, for the reason spike-sandbox gives
+`scripts/orchestrate-lib.sh` — runs one job on a worker from a droplet, pushes the evidence, then deletes that droplet
+`scripts/orchestrate-lib.test.sh` — test suite for the orchestrator's decisions
+`nix/packages/spike-orchestrate/default.nix` — Nix package for orchestrate-lib.sh; carries doctl, and spike-sandbox without Lima
+`docs/spikes/tasks/spk13-06.md` — task for the orchestrator runs: one throwaway commit carrying a timestamp
