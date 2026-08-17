@@ -88,3 +88,4 @@
 `nix/packages/spike-orchestrate/default.nix` — Nix package for orchestrate-lib.sh; carries doctl, and spike-sandbox without Lima
 `docs/spikes/tasks/spk13-06.md` — task for the orchestrator runs: one throwaway commit carrying a timestamp
 `docs/developer/known-gaps.md` — a standing record of what is weak in the spike machinery, and what each weakness would cost to close
+`docs/handoffs/2026-08-16-2015-a-job-runs-on-machines-that-are-not-the-laptop.md` — handoff: the dispatcher moved to a droplet, the queue cut, four defects only real machines found
