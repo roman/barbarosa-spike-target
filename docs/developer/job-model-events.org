@@ -10,11 +10,11 @@ Twenty-three domain events describe one job going through barbarosa, from the
 moment it arrives to the moment the worker is free again. This page defines each
 one. The reasoning that produced them — why admission is per run, why the pool is
 checked before the window, why money appears at all — is in
-[[file:developer/job-model-decisions.md][job-model-decisions.md]], and is not repeated
+[[file:job-model.md][job-model.md]], and is not repeated
 here.
 
 The board itself is
-[[file:diagrams/timeline-1-events.puml][diagrams/timeline-1-events.puml]]. Read
+[[file:../diagrams/timeline-1-events.puml][../diagrams/timeline-1-events.puml]]. Read
 it alongside this page: the row across the middle is the path where everything
 goes right, and everything below it is an alternative rather than a later step.
 
@@ -127,7 +127,7 @@ A branch was created on a repository, before the session started.
 
 Cutting it early is deliberate. It means there is always something to push, even
 when the run crashes, and it keeps branch-naming conventions out of the task
-text. ~worker-vm.md~ records that the wrapper counts commits rather than trusting
+text. ~worker.md~ records that the wrapper counts commits rather than trusting
 the fetch, precisely because it cut the branch itself.
 
 ** SubscriptionTokenInjected
@@ -251,7 +251,7 @@ Two conditions produce it. The pool had no free worker, or a session submission
 found capacity short. Queueing was rejected deliberately: it brings ordering,
 starvation, and a promise about when the job will run that barbarosa cannot keep.
 
-This is the exception to ~vision.md~'s promise of an id returned immediately.
+This is the exception to ~overview.md~'s promise of an id returned immediately.
 
 ** JobDeferred
 

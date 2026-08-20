@@ -76,7 +76,7 @@ the decision asked for.
 - A job is dispatched, and its start time falls **after** the laptop lid closed.
   A job started before the lid does not count: a worker already survives a
   closed connection on its own, under `setsid`
-  (`docs/developer/worker-vm.md`), so an early start proves nothing.
+  (`docs/developer/worker.md`), so an early start proves nothing.
 - No part of the run depends on the laptop being awake. That is the widened
   claim, and it is what the original ticket would have missed.
 - The account carries that job, with its start time. The account is the
@@ -98,7 +98,7 @@ Decided 2026-08-09: both the dispatcher and the worker move to a DigitalOcean VM
 
 **2026-08-12T06:56:17Z**
 
-Worker half of the boot proof is done; evidence in docs/spikes/spk13-do-worker-boot-proof.md. The image boots on DigitalOcean: NixOS 25.11, claude-code 2.1.140, disk auto-resized from 7GB to 50GB, SSH key arrives from DO metadata. A headless claude -p returned on the first attempt, and a setsid-detached session finished on its own. spike-audit.sh run inside the guest while three claude processes held the token returned argv_hits 0 and disk_hits 0, matching the Lima result, so A8 survives the platform change for the subscription token. Timings: import 252s, droplet active after 30s, SSH reachable 44s after that, so 74s cold from nothing. Image is nixos-worker-25.11.20260706.cd648d6, DO id 240833320, sfo3. This answers one of the open questions above: the existing nixos-2505 custom image is not used as a base, a fresh 25.11 image is. Untouched by this run: the dispatcher, the closed lid, the account row, getting a branch back, the push credential (only the subscription token was audited, so half of A8 is still Lima-only), and a session running with write permissions rather than --permission-mode plan.
+Worker half of the boot proof is done; evidence in docs/spikes/spk13-unattended-run.md. The image boots on DigitalOcean: NixOS 25.11, claude-code 2.1.140, disk auto-resized from 7GB to 50GB, SSH key arrives from DO metadata. A headless claude -p returned on the first attempt, and a setsid-detached session finished on its own. spike-audit.sh run inside the guest while three claude processes held the token returned argv_hits 0 and disk_hits 0, matching the Lima result, so A8 survives the platform change for the subscription token. Timings: import 252s, droplet active after 30s, SSH reachable 44s after that, so 74s cold from nothing. Image is nixos-worker-25.11.20260706.cd648d6, DO id 240833320, sfo3. This answers one of the open questions above: the existing nixos-2505 custom image is not used as a base, a fresh 25.11 image is. Untouched by this run: the dispatcher, the closed lid, the account row, getting a branch back, the push credential (only the subscription token was audited, so half of A8 is still Lima-only), and a session running with write permissions rather than --permission-mode plan.
 
 **2026-08-15T06:26:32Z**
 
@@ -165,7 +165,7 @@ implementations behind the seam, but only the lima one has ever executed.
 
 The wrapper now dispatches to a droplet end to end, proved on 2026-08-15 with
 two runs against real machines; evidence in
-docs/spikes/spk13-do-worker-boot-proof.md. The transport run drove the
+docs/spikes/spk13-unattended-run.md. The transport run drove the
 provider's own functions: the reachability probe, the seeding push over SSH,
 the guest clone and branch, the capture tarred back, and a commit made on the
 worker returning on its branch. The dispatch run then exercised the wrapper's
@@ -200,7 +200,7 @@ unprivileged worker account in wheel, with passwordless sudo and trusted-user
 rights from the Nix daemon, which is what nixos-lima gives its guest; the
 wrapper connects as that account and checks the uid in the same probe that asks
 whether the guest is a worker at all. Evidence in
-docs/spikes/spk13-do-worker-boot-proof.md.
+docs/spikes/spk13-unattended-run.md.
 
 Run spk13-02 on droplet 592703149 finished with exit code 0 after 74 seconds
 and the account recorded RunFinished with one commit. The branch came back
@@ -220,7 +220,7 @@ laptop's. A17 and RSK4 are where they were.
 
 The wrapper now creates its own droplet and destroys it when the run ends, proved
 on 2026-08-15 with four droplets; evidence in
-docs/spikes/spk13-do-worker-boot-proof.md. It destroys only what it created:
+docs/spikes/spk13-unattended-run.md. It destroys only what it created:
 SANDBOX_DROPLET_IP still points it at a droplet the operator made, and that one it
 leaves alone. Creating takes SANDBOX_DROPLET_IMAGE and SANDBOX_DROPLET_SSH_KEYS,
 neither defaulted, because the wrong image runs a session on a machine that is not
@@ -254,7 +254,7 @@ shadows that wrapper and authenticates as nobody.
 **2026-08-16T04:10:36Z**
 
 The droplet's ssh host key is now pinned, proved on 2026-08-15 with run spk13-05;
-evidence in docs/spikes/spk13-do-worker-boot-proof.md. Every connection of a run
+evidence in docs/spikes/spk13-unattended-run.md. Every connection of a run
 carries the subscription token and the push credential, and until now none of them
 verified that the machine answering was the one that had been created --
 StrictHostKeyChecking=no, UserKnownHostsFile=/dev/null.
@@ -296,7 +296,7 @@ coverage. A nixosTest would close that; nothing in this repository builds one ye
 
 The dispatcher runs on a droplet, proved on 2026-08-16 with five dispatches and
 seven droplets, all destroyed; evidence in
-docs/spikes/spk13-do-worker-boot-proof.md.
+docs/spikes/spk13-unattended-run.md.
 
 spike-dispatch creates an orchestrator droplet, pushes the repository to it,
 builds spike-orchestrate there, starts it detached and waits until it says it
@@ -309,7 +309,7 @@ never touched. RunFinished, exit 0, one commit, and the commit is on GitHub at
 barbarosa/work/spk13-09.
 
 Reuse between jobs was built first and cut. It needs a queue, and
-docs/developer/job-model-decisions.md rejects queueing in favour of admission
+docs/developer/job-model.md rejects queueing in favour of admission
 control over a pool of workers -- where the machine worth keeping warm is the
 worker with its object store, not the thing in front of it. Six of the eight
 criticals code-critic found were consequences of the reuse alone. bar-j6uh
@@ -377,5 +377,5 @@ harder to perform by hand.
 
 That was the last open item. A17 has left the live register and RSK4 is marked
 settled in docs/product-manager/risks-and-spikes.md; the evidence section is in
-docs/spikes/spk13-do-worker-boot-proof.md under "The lid, on 2026-08-18"; the
+docs/spikes/spk13-unattended-run.md under "The lid, on 2026-08-18"; the
 release plan carries a pointer to it. Closing.

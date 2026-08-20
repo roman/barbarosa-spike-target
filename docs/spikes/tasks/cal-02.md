@@ -37,7 +37,7 @@ can interpret any ledger row without opening the script.
 Requirements:
 
 - Create `docs/reference/` if it does not exist.
-- Markdown, wrapped at 80 columns, matching the style of `docs/developer/worker-vm.md`.
+- Markdown, wrapped at 80 columns, matching the style of `docs/developer/worker.md`.
 - Do not modify `scripts/spike-run.sh` or any other file.
 
 Commit your work on the current branch, which is already checked out for you.

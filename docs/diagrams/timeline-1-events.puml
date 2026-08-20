@@ -133,7 +133,7 @@ RunFinished -- BranchUnchanged_Input
 
 ' The run outlives whatever is watching it, and the polling that finds
 ' out it ended is plumbing rather than domain, so it has no stickies.
-note "The reasoning behind every name and rule on this board lives in\ndocs/job-model-decisions.md. It is not repeated here." as SeeDecisions
+note "The reasoning behind every name and rule on this board lives in\ndocs/developer/job-model.md. It is not repeated here." as SeeDecisions
 SeeDecisions .. RunStarted
 
 

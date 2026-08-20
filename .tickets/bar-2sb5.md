@@ -20,7 +20,7 @@ separately.
 
 Nobody has measured that second number. Every worker so far has been a Lima VM
 on your laptop, where the cost is electricity and disk
-(`docs/developer/worker-vm.md`).
+(`docs/developer/worker.md`).
 
 ## Problem
 
@@ -35,7 +35,7 @@ up.
 
 ## What is not yet decided
 
-Nobody has picked a provider. `docs/developer/worker-vm.md` mentions a
+Nobody has picked a provider. `docs/developer/worker.md` mentions a
 DigitalOcean droplet only as the thing running Lima locally avoided. Until you
 pick one there is nothing to price, so a decision blocks this, not work.
 
@@ -71,7 +71,7 @@ Reopened. It was closed earlier today because no provider was chosen and every w
 
 **2026-08-12T06:56:27Z**
 
-First measured DigitalOcean cost readings, from the SPK13 boot proof (docs/spikes/spk13-do-worker-boot-proof.md). Compute: a s-1vcpu-2gb droplet alive 236s cost $0.00117 at $0.0179/hr. That is not the interesting number. Standing storage was already running before this ticket started: nixos-snapshot 4.73GB ($0.28/mo), nixos-2505 1.72GB ($0.10/mo), both dated 2025-10-23 and tracked by nothing, plus a Spaces subscription at $5.00/mo flat holding 0.5GB against the 250GiB it includes. Images and snapshots bill at $0.06/GB/month. So about $5.38/mo has been running since October unnoticed, and the Spaces base is 93% of it. This ticket is written around compute running away during a run. Every dollar DigitalOcean has actually taken from this project so far went on idle storage instead. The idle Spaces subscription alone costs more per month than 35 eight-hour runs of compute. Whatever this ticket builds has to cap standing artifacts, not only running ones, and destroying a droplet clears none of them.
+First measured DigitalOcean cost readings, from the SPK13 boot proof (docs/spikes/spk13-unattended-run.md). Compute: a s-1vcpu-2gb droplet alive 236s cost $0.00117 at $0.0179/hr. That is not the interesting number. Standing storage was already running before this ticket started: nixos-snapshot 4.73GB ($0.28/mo), nixos-2505 1.72GB ($0.10/mo), both dated 2025-10-23 and tracked by nothing, plus a Spaces subscription at $5.00/mo flat holding 0.5GB against the 250GiB it includes. Images and snapshots bill at $0.06/GB/month. So about $5.38/mo has been running since October unnoticed, and the Spaces base is 93% of it. This ticket is written around compute running away during a run. Every dollar DigitalOcean has actually taken from this project so far went on idle storage instead. The idle Spaces subscription alone costs more per month than 35 eight-hour runs of compute. Whatever this ticket builds has to cap standing artifacts, not only running ones, and destroying a droplet clears none of them.
 
 **2026-08-12T07:41:00Z**
 

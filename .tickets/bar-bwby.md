@@ -34,7 +34,7 @@ happened at all, whether the dispatcher outlived the lid.
 
 The harness has to write it, not the session. The session is the party under
 review, and the wrapper already counts commits rather than trusting the fetch
-for that reason (`docs/developer/worker-vm.md`). Everything release one needs
+for that reason (`docs/developer/worker.md`). Everything release one needs
 is something the harness knows without asking the session: when the job
 started, why it stopped, how many commits came back.
 
@@ -65,7 +65,7 @@ the line for release one. Minimal is the requirement, not a compromise.
 
 **2026-08-10T01:57:58Z**
 
-Built. spike-account.sh writes account.jsonl beside the ledger; spike-sandbox arms it from an EXIT trap so a run that never started still leaves a row. Endings: RunFinished, RunCrashed, RunNeverStarted, WrapperStoppedWatching. The last two are not on the events board and are recorded as owed a sticky in job-model-decisions.md. CapacityCeilingReached is not available to the account: the host sees an exit code, not a reason, so a ceiling and a crash both arrive as RunCrashed with the code kept verbatim. Reasoning is in docs/developer/account-of-a-run.md. Two known holes, both documented: SIGKILL cannot be trapped (--attach closes it), and --attach trusts whatever marker is on the worker, so attaching with no run in flight reports the previous one.
+Built. spike-account.sh writes account.jsonl beside the ledger; spike-sandbox arms it from an EXIT trap so a run that never started still leaves a row. Endings: RunFinished, RunCrashed, RunNeverStarted, WrapperStoppedWatching. The last two are not on the events board and are recorded as owed a sticky in job-model.md. CapacityCeilingReached is not available to the account: the host sees an exit code, not a reason, so a ceiling and a crash both arrive as RunCrashed with the code kept verbatim. Reasoning is in docs/developer/run-account.md. Two known holes, both documented: SIGKILL cannot be trapped (--attach closes it), and --attach trusts whatever marker is on the worker, so attaching with no run in flight reports the previous one.
 
 **2026-08-15T22:10:37Z**
 

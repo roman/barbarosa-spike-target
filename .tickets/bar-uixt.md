@@ -34,5 +34,5 @@ rejected elsewhere, which makes the naming rule look optional.
 
 - `docs/handoffs/2026-08-08-1705-job-model-stormed-release-one-cut-to-an-experiment.md`
   — recorded as an open gap.
-- `docs/diagrams/timeline-1-events.puml`, `docs/timeline-1-events.org`,
-  `docs/developer/job-model-decisions.md` — the three places the name appears.
+- `docs/diagrams/timeline-1-events.puml`, `docs/job-model-events.org`,
+  `docs/developer/job-model.md` — the three places the name appears.

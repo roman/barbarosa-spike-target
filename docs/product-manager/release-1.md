@@ -93,7 +93,7 @@ started after the lid closed, or by there being no such job.
 That is how it was caught. Run `spk13-10` on 2026-08-18 started 22 seconds
 after the laptop began to suspend and finished while the lid stayed shut, which
 closes RSK4 and SPK13; the evidence is in
-[spk13-do-worker-boot-proof.md](../spikes/spk13-do-worker-boot-proof.md).
+[spk13-unattended-run.md](../spikes/spk13-unattended-run.md).
 
 Blast radius is different in kind. There is no putting "my repositories are
 gone" on hold. It is the only failure on the list that cannot be walked back,

@@ -1,7 +1,5 @@
 # The account of a run
 
-**Status:** built · unproven against an unattended run · 2026-08-09
-
 Release one asks whether the machine can be left to run unattended without
 doing damage. The awkward part of that question is that a run which never
 started and a run which happened and was stopped safely leave the same evidence
@@ -103,7 +101,7 @@ sees a number.
 A run stopped at its `--max-budget-usd` ceiling and a run killed by an API error
 both arrive as a non-zero exit code, so both are recorded as `RunCrashed` and
 the code is kept verbatim. This is `RunCrashed` behaving as
-`job-model-decisions.md` already says it should — coarse, covering several
+`job-model.md` already says it should — coarse, covering several
 causes with one consequence. Splitting the ceiling back out needs a ceiling to
 have fired once so its code can be read rather than guessed, and no run has done
 that yet.
@@ -134,4 +132,4 @@ Deliberately three lines of answer and no more. What changed, how to browse a
 diff, and anything resembling a demo are below the line for release one; the
 branch name is there for a reader who wants `git log`. Whether the work was any
 good is not a question this file answers, and by
-`job-model-decisions.md` it is not one the system should be answering at all.
+`job-model.md` it is not one the system should be answering at all.

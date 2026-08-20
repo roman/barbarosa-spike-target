@@ -1,8 +1,8 @@
 # What the job model decided, and why
 
-**Status:** in progress · storming Timeline 1 · started 2026-08-06
-
-This is the reasoning behind [the events board](../diagrams/timeline-1-events.puml).
+The job model has three parts. This one holds the arguments.
+[job-model-events.org](job-model-events.org) defines the twenty-three events,
+and [the board](../diagrams/timeline-1-events.puml) draws them in order.
 The board holds the stickies; this holds the arguments that produced them. It
 exists because the arguments kept ending up as notes on the diagram, and by the
 fifth one the layout engine could no longer draw a timeline that read left to
@@ -97,7 +97,8 @@ that budget on a run we cannot place is waste.
 **A full pool rejects rather than queues.** Queueing brings ordering,
 starvation, and a promise about when the job will run that we cannot keep. The
 cost is that rejection is synchronous, so the operator gets a refusal instead of
-a `job_id`, and `vision.md`'s promise of an immediate id now has an exception.
+a `job_id`, and the promise of an immediate id in [the README](../../README.md)
+now has an exception.
 
 **A deferred job releases its worker.** Claiming first means the window check
 happens with a worker already taken, and waiting for `resets_at` with it idle
@@ -147,7 +148,7 @@ precisely so it outlives the connection, and A6 proved that by killing the
 wrapper with SIGKILL and rejoining later. When the connection ends, the
 forwarded socket dies with it, so a push at the end of a long unattended run
 would find nothing. Forwarding also hands the session every key in the agent,
-which reverses the deliberate choice in `worker-vm.md` to keep `~/.ssh` away
+which reverses the deliberate choice in `worker.md` to keep `~/.ssh` away
 from it.
 
 **The push credential inherits nothing from A6.** It is delivered the same way,
@@ -186,8 +187,7 @@ having decided the task was impossible.
 
 There is no verdict event. An agent's self-assessment is not worth recording,
 and what the system can observe is factual — a branch moved, or it did not.
-Whether that counts as done is a judgment the operator makes when they read it,
-which is what `vision.md` already says the definition of done is.
+Whether that counts as done is a judgment the operator makes when they read it.
 
 ## Naming rules that came out of the session
 
@@ -220,31 +220,17 @@ matters to the core domain, and `spike-run` already keeps the detail in
 
 ## Money is the instrument, not the resource
 
-This confused the operator from the start and it is worth stating plainly.
-
 Nothing is billed per use. The subscription is a flat fee, so money is not the
-scarce thing. The scarce thing is the rate window: use too much and everything
+scarce thing. The scarce thing is the rate window: spend too much and everything
 stops, including the operator's own interactive Claude, until the clock comes
 round.
 
-The vendor reports that window only as a percentage used, coarsely and in
-bursts, which cannot tell you what a job will cost before you run it. The CLI
-separately reports `total_cost_usd` per run — what the same work would have cost
-on the pay-per-token API. It is a price tag, not a bill.
-
-The first theory was that window use tracks output tokens. `cal-03` was built to
-break it and did: it wrote 8,531 output tokens, which the theory said should be
-nearly free, and it cost five points. What does track the window is that
-notional dollar figure. Across six runs, dollars per point varied 1.4 times
-while output tokens per point varied 4.9.
-
-So the dollars are a proxy, calibrated at about $0.21 per utilization point from
-three readings taken while nothing else was running. Three caveats travel with
-it: the relationship is undocumented and can change without notice; it is
-calibrated on the five-hour window only, while the seven-day window is the one
-this account actually hits; and readings taken while the operator was working
-charged their usage to the job, so anything derived from them overstates cost,
-which is the safe direction.
+The vendor reports that window only as a percentage used, which cannot say what
+a job will cost before it runs. The CLI separately reports `total_cost_usd` —
+what the same work would have cost on the pay-per-token API — and that figure
+turns out to track the window closely enough to use as a proxy.
+[allowance.md](allowance.md) carries the calibration, the figure and the
+caveats that travel with it.
 
 That is why the ceiling event is `CapacityCeilingReached` rather than anything
 naming money. The dollars are how we measure. The window is what we spend.
@@ -254,7 +240,7 @@ naming money. The dollars are how we measure. The window is what we spend.
 - Whether an ending of the run ends the job, or only the run.
 - Two endings the board does not carry. `RunNeverStarted` and
   `WrapperStoppedWatching` are in use by
-  [account-of-a-run.md](account-of-a-run.md), which needs them to distinguish
+  [run-account.md](run-account.md), which needs them to distinguish
   a wrapper that launched no run from a run that produced nothing. The board
   models the job rather than the thing running it, so neither has a sticky
   yet.

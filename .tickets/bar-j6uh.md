@@ -46,7 +46,7 @@ in it and six were consequences of the reuse alone:
 
 Two further things were already decided against it and had been missed.
 
-**The job model rejected queueing.** `docs/developer/job-model-decisions.md`
+**The job model rejected queueing.** `docs/developer/job-model.md`
 says a full pool rejects rather than queues, because queueing brings ordering,
 starvation, and a promise about when a job will run that the system cannot
 keep. What replaces it there is admission control: check the pool, then check
@@ -83,7 +83,7 @@ namespace are all independent of how many jobs a machine takes.
 
 ## Where this comes from
 
-- `docs/developer/job-model-decisions.md` — admission control, the pool, and
+- `docs/developer/job-model.md` — admission control, the pool, and
   the rejection of queueing.
 - `docs/product-manager/release-1.md` — why the backlog was cut from release
   one.

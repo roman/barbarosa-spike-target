@@ -64,7 +64,7 @@ leave open, and starting it again will not hurry it.
 
 - `docs/product-manager/risks-and-spikes.md` — A16 is the belief under test,
   RSK3 is what goes wrong, SPK12 is this work.
-- `docs/spikes/s1-burn-and-ceiling.md` — the calibration that sized the
+- `docs/spikes/spk01-burn-and-ceiling.md` — the calibration that sized the
   five-hour window and could not size this one.
 
 ## Notes

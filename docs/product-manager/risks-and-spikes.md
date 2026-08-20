@@ -31,7 +31,7 @@ Assumptions are how a risk is currently held shut.
 | RSK4 | The run never happens, because whatever dispatches the work stopped when the laptop did | Yes, but the run is gone | Settled by SPK13, and standing on the dispatcher living on a droplet rather than in a session |
 
 RSK1 is settled. SPK6 answered both A8 and A9 on 2026-08-09, and the evidence
-is in [spk6-push-credential.md](../spikes/spk6-push-credential.md).
+is in [spk06-push-credential.md](../spikes/spk06-push-credential.md).
 
 It leaves behind two standing requirements rather than a closed question, and
 both are things to build rather than assumptions to test.
@@ -55,7 +55,7 @@ budget. One is money and the other is allowance, and only the first can be
 solved by paying more.
 
 RSK4 is settled. SPK13 answered A17 on 2026-08-18, and the evidence is in
-[spk13-do-worker-boot-proof.md](../spikes/spk13-do-worker-boot-proof.md).
+[spk13-unattended-run.md](../spikes/spk13-unattended-run.md).
 
 A dispatch creates an orchestrator droplet, and that droplet creates the worker,
 waits out the session, pushes the branch and the account row to GitHub, and

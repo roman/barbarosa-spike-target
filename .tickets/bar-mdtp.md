@@ -41,4 +41,4 @@ on a branch, and nothing says which one.
 
 - `docs/handoffs/2026-08-08-1705-job-model-stormed-release-one-cut-to-an-experiment.md`
   — recorded as an open gap, with the reasoning.
-- `docs/developer/job-model-decisions.md` — where the decision belongs.
+- `docs/developer/job-model.md` — where the decision belongs.

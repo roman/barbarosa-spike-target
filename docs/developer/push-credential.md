@@ -1,8 +1,5 @@
 # The push credential
 
-**Status:** minting built · A8 and A9 answered against GitHub in SPK6 · delivered
-into a worker and pushed from one · 2026-08-16
-
 A worker has to push its results somewhere, and that means handing an
 unsupervised session write access to repositories. The credential it gets is a
 GitHub App installation token: scoped to the repositories you name, holding only
@@ -14,7 +11,7 @@ fine-grained token both work, and both stay valid until somebody deletes them.
 An unattended system that depends on remembering to revoke a credential will
 eventually forget. The app was also the cheaper option in the end: its token is
 a single-line string, so the delivery path and the audit that already carry the
-subscription token (`worker-vm.md`) carry this one unchanged, where an SSH
+subscription token (`worker.md`) carry this one unchanged, where an SSH
 deploy key would have needed an `ssh-agent` and a multi-line audit.
 
 The cost is one long-lived secret on the host — the app's private key. That is
@@ -164,7 +161,7 @@ fails at GitHub as a 401, which reads exactly like a wrong app id.
 
 What the suite cannot reach is GitHub, and SPK6 is where that was answered
 instead. A8 and A9 both hold: evidence in
-[../spikes/spk6-push-credential.md](../spikes/spk6-push-credential.md).
+[../spikes/spk06-push-credential.md](../spikes/spk06-push-credential.md).
 
 The app is registered and installed on `roman/barbarosa-spike-target` alone.
 A9's answer came with a condition the assumption's wording had hidden: a ruleset

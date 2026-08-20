@@ -49,7 +49,7 @@ has checked, and if it does, most of this ticket goes away.
 
 - Something repeatable configures both rulesets on a named repository. A `gh api`
   call typed by hand is what exists now and is what this replaces.
-- The definitions match the ones in `docs/spikes/spk6-push-credential.md`,
+- The definitions match the ones in `docs/spikes/spk06-push-credential.md`,
   including the absence of bypass actors. An actor on that list turns every
   refusal the spike captured into a false negative.
 - A repository without them either cannot be dispatched to, or the gap reaches
@@ -57,7 +57,7 @@ has checked, and if it does, most of this ticket goes away.
 
 ## Where this comes from
 
-- `docs/spikes/spk6-push-credential.md` — the spike that found it, with the
+- `docs/spikes/spk06-push-credential.md` — the spike that found it, with the
   refusals and the exact ruleset definitions.
 - `docs/product-manager/risks-and-spikes.md` — RSK1, and the two standing
   requirements it now carries.
