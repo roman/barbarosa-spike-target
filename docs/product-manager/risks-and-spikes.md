@@ -28,7 +28,7 @@ Assumptions are how a risk is currently held shut.
 | RSK1 | Repositories destroyed through push privileges going wrong | **No** | Settled by SPK6, and standing on a ruleset per target repository |
 | RSK2 | Cloud spend runs away during an unattended run | Yes, once | A15 · SPK11 |
 | RSK3 | The weekly allowance burned with nothing to show for it | Yes, once | A16 · SPK12 |
-| RSK4 | The run never happens, because whatever dispatches the work stopped when the laptop did | Yes, but the run is gone | A17 · SPK13 |
+| RSK4 | The run never happens, because whatever dispatches the work stopped when the laptop did | Yes, but the run is gone | Settled by SPK13, and standing on the dispatcher living on a droplet rather than in a session |
 
 RSK1 is settled. SPK6 answered both A8 and A9 on 2026-08-09, and the evidence
 is in [spk6-push-credential.md](../spikes/spk6-push-credential.md).
@@ -54,10 +54,23 @@ RSK2 and RSK3 are the same shape — a budget exhausted — and differ in whose
 budget. One is money and the other is allowance, and only the first can be
 solved by paying more.
 
-RSK4 costs nothing and fails the release anyway. Release one is written
-around closing the lid, so a dispatcher that closes with it produces a
-result where nothing happened and nothing broke. That reads as a pass
-against every guard and a failure against the outcome.
+RSK4 is settled. SPK13 answered A17 on 2026-08-18, and the evidence is in
+[spk13-do-worker-boot-proof.md](../spikes/spk13-do-worker-boot-proof.md).
+
+A dispatch creates an orchestrator droplet, and that droplet creates the worker,
+waits out the session, pushes the branch and the account row to GitHub, and
+deletes both machines. Run `spk13-10` started 22 seconds after this laptop began
+to suspend, and it finished, pushed and cleaned up while the lid stayed shut.
+The risk it was written against — a result where nothing happened and nothing
+broke, which reads as a pass against every guard and a failure against the
+outcome — no longer has a way to occur.
+
+It leaves a standing requirement rather than a closed question. A run's output
+has to land somewhere neither machine owns, because both are destroyed before
+anyone reads it. Today that is a branch and an account row on the target
+repository, fetched afterwards with `spike-dispatch --collect`. Anything that
+changes where a run's results go has to keep that property, or a finished run
+becomes indistinguishable from one that never ran.
 
 ## The unknowns, ranked worst-first
 
@@ -73,7 +86,6 @@ are the only entries whose failure cannot be walked back.
 | A14 | A run stopped at a cost or allowance ceiling can resume without losing the work already done | Two of the three catastrophic outcomes are budget exhaustion, and holding beats aborting only if the hold is cheap | Exhausting the budget means losing the run's work, so the ceiling has to be set pessimistically and most of the allowance goes unused | SPK10 |
 | A15 | Cloud spend on worker VMs can be capped so that no run can spend without bound | `--max-budget-usd` bounds what a run draws from the subscription. It says nothing about what the machines underneath it cost, and nothing has ever measured that | The unattended failure mode is a bill rather than a stalled job, and it is discovered at the end of the month | SPK11 |
 | A16 | The weekly allowance can be sized well enough to set a ceiling against it | The seven-day window is the limit this account actually hits. It is still unsized, because no single job moves it more than its own precision | A ceiling against the weekly window is guesswork, and passing every five-hour check can still exhaust the week — which locks the account for days | SPK12 |
-| A17 | Whatever dispatches jobs can run somewhere that survives the laptop closing | Every document names a control plane and none of them says where it runs. The target outcome of release one begins with closing the lid | The dispatcher lives in the session or on the laptop, so the run ends when the operator goes to bed and the whole release proves nothing | SPK13 |
 
 ## The spikes
 
@@ -85,7 +97,6 @@ are the only entries whose failure cannot be walked back.
 | SPK10 | A14 | Stop a run at a synthetic ceiling mid-ticket and resume it |
 | SPK11 | A15 · RSK2 | Run a worker for a measured hour, price it against the provider's own billing, then set a cap and confirm a run past it is stopped rather than billed |
 | SPK12 | A16 · RSK3 | Keep appending `spike-weekly` rows across days and difference them; the answer needs elapsed time rather than another experiment |
-| SPK13 | A17 · RSK4 | Put the dispatcher somewhere that is not the laptop, close the lid, and confirm a job it dispatched afterwards ran |
 
 SPK6 comes first and is not negotiable — it is the only one whose failure
 costs something that cannot be rebuilt. SPK7 and SPK8 are the ones that
@@ -95,11 +106,10 @@ real failure to justify them.
 SPK12 is already running. It needs days to pass rather than work to be done,
 so it costs nothing to leave open and cannot be hurried by starting it again.
 
-SPK13 comes early for a different reason than SPK6 does. It is cheap and needs
-no credential, and until it reports back every other spike is measuring a run
-that might not have happened. What it cannot come before is the account of a
-run, because the account is what proves the dispatcher outlived the lid. That
-puts it third in release one's build order rather than second.
+SPK13 has reported back, and the ordering it argued for held. It had to come
+after the account of a run, because the account is what proved the dispatcher
+outlived the lid. Every spike that measures a run can now assume the run
+happened, which is the thing none of them could assume before.
 
 ## A boundary, not a spike: agent blast radius
 

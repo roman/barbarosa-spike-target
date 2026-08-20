@@ -1,6 +1,6 @@
 ---
 id: bar-y282
-status: open
+status: closed
 deps: [bar-bwby]
 links: []
 created: 2026-08-09T07:45:06Z
@@ -348,3 +348,34 @@ What is left on this ticket is the lid, and only that. A17's wording is about
 the dispatcher and the dispatcher has moved. RSK4 wants one run whose started_at
 falls after the laptop physically closed, and nothing but an operator closing a
 laptop can produce it.
+
+**2026-08-18T13:44:42Z**
+
+The lid closed, and the run happened without it. Run spk13-10 on 2026-08-18,
+orchestrator droplet 593173806 and worker 593174142, dispatched from this laptop
+at 04:03 UTC. The lid closed at 04:06:11 and the machine began suspending two
+seconds later; the account's started_at is 04:06:35, so the job began 22 seconds
+into the suspend. It finished at 04:08:07 with exit code 0 and one commit, pushed
+its branch and its account row to GitHub, and both droplets deleted themselves by
+04:08:26. The lid did not open again until 13:27:46, and the result was waiting in
+the target repository rather than on either machine.
+
+Four independent clocks carry that timeline and only one of them is this laptop's:
+systemd-logind for the lid and the suspend, DigitalOcean's action log for both
+droplet lifetimes, the orchestrator's clock for the account row, and the worker's
+own clock in the file the session committed. Cost was about a fifth of a cent for
+under five minutes of two s-1vcpu-2gb droplets.
+
+One detail recorded rather than smoothed over: the worker droplet was created two
+seconds before the lid closed. The definition of done asks for the job's start
+time to fall after the lid, which it does by 24 seconds, and it asks that
+deliberately because a worker already survives a closed connection under setsid.
+A machine existing early proves nothing either way. What the margin does show is
+that the operator had about 50 seconds between the dispatch returning and the run
+starting, and used 26 of them. Anything that shortens that gap makes this test
+harder to perform by hand.
+
+That was the last open item. A17 has left the live register and RSK4 is marked
+settled in docs/product-manager/risks-and-spikes.md; the evidence section is in
+docs/spikes/spk13-do-worker-boot-proof.md under "The lid, on 2026-08-18"; the
+release plan carries a pointer to it. Closing.

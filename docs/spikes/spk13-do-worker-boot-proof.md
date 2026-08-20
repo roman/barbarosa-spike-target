@@ -1,6 +1,6 @@
 # SPK13 — the DigitalOcean worker boots
 
-**Status:** the worker, its lifecycle and its identity are proven · runs 2026-08-12 and 2026-08-15
+**Status:** closed · the lid run on 2026-08-18 answered A17 and shut RSK4 · runs 2026-08-12 to 2026-08-18
 **Image:** `nixos-worker-hostkey2-25.11.20260706.cd648d6`, DO image id 241333869, sfo3
 **Droplets:** `s-1vcpu-2gb` in sfo3; every one created was destroyed, and each destruction verified
 **Image host:** Cloudflare R2, `s3://barbarosa-images` (DO Spaces retired)
@@ -670,6 +670,70 @@ that the account describes the run it claims to.
 Five dispatches, seven droplets, all destroyed, and no ssh key left on the
 account.
 
+## The lid, on 2026-08-18
+
+Run `spk13-10`, on orchestrator `593173806` and worker `593174142`. The
+dispatch ran from this laptop, the operator closed the lid when it printed that
+the laptop was done, and the laptop stayed shut until the following afternoon.
+
+Four clocks agree, and only one of them is this laptop's. `systemd-logind`
+records the lid and the suspend. DigitalOcean's
+action log records when each droplet was created and destroyed. The account row
+carries the orchestrator's clock, and the committed file carries the worker's.
+
+```
+04:03:44  the orchestrator droplet is created         DigitalOcean
+04:04:18  it is ready                                 DigitalOcean
+04:05:48  the orchestrator creates its worker         DigitalOcean
+04:06:09  the worker is ready                         DigitalOcean
+04:06:11  the lid closes                              systemd-logind
+04:06:13  the laptop begins to suspend                systemd-sleep
+04:06:35  the job starts                              account started_at
+04:07:55  the session writes the time it sees         the committed file
+04:08:00  the commit                                  git author date
+04:08:07  the job ends, exit code 0                   account ended_at
+04:08:08  the worker is destroyed                     DigitalOcean
+04:08:13  the orchestrator destroys itself            DigitalOcean
+04:08:26  both are gone                               DigitalOcean
+13:27:46  the lid opens                               systemd-logind
+```
+
+```json
+{"label":"spk13-10","worker":"digitalocean:593174142",
+ "branch":"spike/spk13-10","started_at":"2026-08-18T04:06:35Z",
+ "ended_at":"2026-08-18T04:08:07Z","ending":"RunFinished","exit_code":0,
+ "commits":1,"detail":null}
+```
+
+The job began 22 seconds after the laptop started suspending. Everything below
+that line in the table happened with the lid shut: the session, its commit, the
+branch and the account row reaching GitHub, and both machines deleting
+themselves. The laptop was not opened again for nine hours and twenty-one
+minutes, and by then the result was in the target repository and nowhere else.
+
+Two details are worth recording rather than smoothing over.
+
+The worker droplet was created two seconds before the lid closed. The definition
+of done asks for the *job's* start time to fall after the lid, and it asks that
+deliberately: a worker already survives a closed connection under `setsid`, so a
+job that started early would prove nothing. A machine that existed early proves
+nothing either way, and the job started 24 seconds after the lid.
+
+The operator had about 50 seconds and used 26. Nobody recorded when
+`spike-dispatch` returned, so that figure is inferred: the orchestrator writes
+its marker before it creates a worker, and the worker's creation is stamped
+04:05:48, which puts the return a few seconds either side of 04:05:45. The run
+started at 04:06:35, which is the same gap `spk13-09` measured directly.
+
+That gap is how long a person has to close a laptop, and it exists because the
+orchestrator still has to create a worker and wait for it to answer. Anything
+that shortens it, such as a warm worker, makes this test harder to perform by
+hand, and would want a way to hold the job until a signal arrives.
+
+Between them the two droplets billed for under five minutes, which is about a
+fifth of a cent at $0.0179 an hour. Nothing was left running, and the account
+holds no ssh key either machine used.
+
 ## What this settles, and what it does not
 
 Settled by the boot run: the image boots, the toolchain is present, the disk
@@ -708,6 +772,12 @@ branch, pushing branch and account to GitHub, destroying both machines — happe
 without this laptop. The account's `started_at` is the orchestrator's clock, 51
 seconds after the dispatch returned.
 
+Settled by the lid run: a job ran on machines that were awake while the laptop
+was not. `spk13-10` started 22 seconds after this laptop began to suspend,
+finished, pushed its branch and its account row to GitHub, and deleted both
+droplets, over a lid that stayed shut for nine hours. That is A17 answered and
+RSK4 closed, and it is the last thing SPK13 was opened to establish.
+
 Settled by the same runs: the push credential works against GitHub from a
 droplet, into a namespace two rulesets cover. That was the third item on the old
 list, and it is closed by `barbarosa/work/spk13-09` and
@@ -715,10 +785,6 @@ list, and it is closed by `barbarosa/work/spk13-09` and
 
 Not settled:
 
-- **The lid.** A17's wording is about the dispatcher, and the dispatcher has
-  moved. RSK4 needs one more thing: a run whose `started_at` falls after the lid
-  physically closed. Everything that run needs is in place, and nothing but an
-  operator closing a laptop can produce it.
 - **A worker orphaned by an orchestrator that was killed.** The orchestrator
   destroys its worker on the way out, and an orchestrator destroyed by hand
   takes that with it. `--collect` reports droplets under both tags rather than
