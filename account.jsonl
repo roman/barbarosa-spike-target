@@ -1,0 +1,1 @@
+{"label":"allowance-live-20260829-2200","worker":"digitalocean:596278081","branch":"spike/allowance-live-20260829-2200","started_at":"2026-08-30T05:02:41Z","ended_at":"2026-08-30T05:04:04Z","ending":"RunCrashed","exit_code":1,"commits":0,"detail":"AllowanceCeilingReached: model budget reached 0.01 USD"}
