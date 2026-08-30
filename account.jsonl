@@ -1,0 +1,1 @@
+{"label":"deadline-live-20260829-2145","worker":"digitalocean:596276117","branch":"spike/deadline-live-20260829-2145","started_at":"2026-08-30T04:49:44Z","ended_at":"2026-08-30T04:49:51Z","ending":"WrapperStoppedWatching","exit_code":null,"commits":null,"detail":"CloudCostCeilingReached: the run reached its cloud deadline"}
