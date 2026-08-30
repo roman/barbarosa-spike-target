@@ -88,9 +88,9 @@ allowance to spend, and keeps a backlog moving without a person watching.
 
 ## Where to read next
 
-| Document | Why you would open it |
-|----------|-----------------------|
-| [release-1.md](docs/product-manager/release-1.md) | What is in the current release and what was cut |
-| [risks-and-spikes.md](docs/product-manager/risks-and-spikes.md) | Whether something is proven before you build on it |
-| [known-gaps.md](docs/developer/known-gaps.md) | What is weak in the machinery that exists |
-| [README.md](docs/README.md) | How the documents are filed, and where a new one goes |
+| Document                                                        | Why you would open it                                 |
+|-----------------------------------------------------------------|-------------------------------------------------------|
+| [release-1.md](docs/product-manager/release-1.md)               | What is in the current release and what was cut       |
+| [risks-and-spikes.md](docs/product-manager/risks-and-spikes.md) | Whether something is proven before you build on it    |
+| [known-gaps.md](docs/developer/known-gaps.md)                   | What is weak in the machinery that exists             |
+| [README.md](docs/README.md)                                     | How the documents are filed, and where a new one goes |
