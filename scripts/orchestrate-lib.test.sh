@@ -326,6 +326,7 @@ retire_under() {
 
     orchestrate_main --repo "$REPO_DIR" --label s1-03 --task-file t.md \
       --model sonnet --permission-mode bypassPermissions --max-budget-usd 1 \
+      --cloud-deadline-epoch "$(($(date +%s) + 3600))" \
       --target-repo "$TARGET_REPO" --started-marker "$WORK_DIR/started"
   ) >/dev/null 2>&1 || true
   cat "$api_calls"

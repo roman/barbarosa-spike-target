@@ -5,9 +5,21 @@ _inputs:
 # platform contributes disk layout and boot: nixos-lima's guest module under
 # Lima, nixpkgs' digital-ocean-image.nix under the `do` format.
 
+let
+  cloud-deadline = pkgs.writeShellApplication {
+    name = "cloud-deadline";
+    runtimeInputs = with pkgs; [
+      coreutils
+      curl
+      jq
+    ];
+    text = builtins.readFile ../../../scripts/cloud-deadline.sh;
+  };
+in
 {
   environment.systemPackages = with pkgs; [
     claude-code
+    cloud-deadline
     git
     jq
     ripgrep

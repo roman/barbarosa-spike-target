@@ -45,16 +45,8 @@ DISPATCH_BOOT_TIMEOUT="${BARBAROSA_ORCHESTRATOR_BOOT_TIMEOUT:-300}"
 # with one core, so this is minutes rather than seconds.
 DISPATCH_START_TIMEOUT="${BARBAROSA_ORCHESTRATOR_START_TIMEOUT:-600}"
 
-# How long a run may take, given that its results are pushed with a credential
-# that dies after an hour.
-#
-# spike-sandbox defaults to 7200s, which is twice that. A run that goes past the
-# hour reaches the push holding a dead token, the push fails, and the droplet
-# carrying the branch, the ledger and the log is deleted anyway -- leaving a run
-# indistinguishable from one that was never dispatched. 3000 leaves ten minutes
-# for the collection and the two pushes.
 DISPATCH_CREDENTIAL_LIFE=3600
-DISPATCH_RUN_TIMEOUT="${SANDBOX_RUN_TIMEOUT:-3000}"
+DISPATCH_COLLECTION_RESERVE=120
 
 # The options that check the orchestrator against the key this laptop chose for
 # it. Empty until a droplet has been created.
@@ -84,11 +76,13 @@ DISPATCH_SSH_KEY_ID=""
 # `--collect` removes the ones whose droplet has gone.
 DISPATCH_STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/barbarosa/dispatch"
 DISPATCH_KEY_DIR=""
+DISPATCH_LOCAL_WATCHDOG_PID=""
 
 dispatch_usage() {
   cat <<'EOF'
 Usage: spike-dispatch --label L --task-file F --model M --permission-mode P
-                      --max-budget-usd N [--target-repo URL]
+                      --max-budget-usd N --max-cloud-seconds N
+                      [--target-repo URL]
        spike-dispatch --collect [--target-repo URL]
 
 Starts one job on an orchestrator droplet and returns once that droplet says
@@ -102,6 +96,9 @@ Required for a dispatch:
   --model            Model to run (e.g. sonnet, opus).
   --permission-mode  Passed through to claude on the worker.
   --max-budget-usd   Ceiling on what the run may spend.
+  --max-cloud-seconds
+                     Maximum worker runtime. Reaching it stops the worker and
+                     records CloudCostCeilingReached in the run account.
   --target-repo      Where the branch and the account are pushed
                      (default: $BARBAROSA_TARGET_REPO). The droplet is deleted
                      when the job ends, so a result that is only on it is one
@@ -156,7 +153,7 @@ dispatch_git_ssh_command() {
 # bypassPermissions, with nothing to point at.
 dispatch_probe() {
   # shellcheck disable=SC2016  # the uid wanted is the droplet's
-  dispatch_ssh '[ "$(id -u)" -ne 0 ] && command -v nix git curl >/dev/null'
+  dispatch_ssh '[ "$(id -u)" -ne 0 ] && command -v nix git curl cloud-deadline >/dev/null'
 }
 
 # --- Creating the orchestrator -----------------------------------------------
@@ -236,6 +233,9 @@ dispatch_create_orchestrator() {
 
   echo ">>> Creating orchestrator '$DISPATCH_NAME' ($DISPATCH_SIZE in $DISPATCH_REGION)"
   local create_rc=0
+  DISPATCH_CREATE_RESOLVED="$DISPATCH_KEY_DIR/create-resolved"
+  rm -f "$DISPATCH_CREATE_RESOLVED"
+  dispatch_start_local_cloud_watchdog
   doctl compute droplet create "$DISPATCH_NAME" \
     --image "$BARBAROSA_ORCHESTRATOR_IMAGE" \
     --size "$DISPATCH_SIZE" \
@@ -244,6 +244,7 @@ dispatch_create_orchestrator() {
     --tag-name "$DISPATCH_TAG" \
     --user-data-file "$DISPATCH_KEY_DIR/user-data.json" \
     --wait >/dev/null || create_rc=$?
+  : >"$DISPATCH_CREATE_RESOLVED"
 
   # Read back from a listing whether or not the create reported success. Losing
   # the wait does not undo the machine, and a droplet that exists without being
@@ -277,6 +278,56 @@ dispatch_create_orchestrator() {
 }
 
 # --- Handing it the work -----------------------------------------------------
+
+dispatch_start_local_cloud_watchdog() {
+  local remaining found id
+  remaining="$((DISPATCH_CLOUD_DEADLINE_EPOCH - $(date +%s)))"
+  [[ $remaining -gt 0 ]] || remaining=0
+  (
+    sleep "$remaining"
+    while true; do
+      found="$(droplet_find "$DISPATCH_TAG" "$DISPATCH_NAME")" || {
+        sleep 10
+        continue
+      }
+      if [[ -z $found ]]; then
+        [[ -f $DISPATCH_CREATE_RESOLVED ]] && break
+        sleep 10
+        continue
+      fi
+      id="${found%% *}"
+      doctl compute droplet delete "$id" --force >/dev/null 2>&1 || true
+      sleep 10
+    done
+  ) </dev/null >/dev/null 2>&1 &
+  DISPATCH_LOCAL_WATCHDOG_PID="$!"
+}
+
+dispatch_cancel_local_cloud_watchdog() {
+  [[ -n $DISPATCH_LOCAL_WATCHDOG_PID ]] || return 0
+  kill "$DISPATCH_LOCAL_WATCHDOG_PID" 2>/dev/null || true
+  wait "$DISPATCH_LOCAL_WATCHDOG_PID" 2>/dev/null || true
+  DISPATCH_LOCAL_WATCHDOG_PID=""
+  rm -f "${DISPATCH_CREATE_RESOLVED:-}"
+}
+
+dispatch_start_cloud_watchdog() {
+  local worker_name
+  worker_name="barbarosa-worker-$(printf '%s' "$1" | tr '[:upper:]_.' '[:lower:]--')"
+  printf '%s\n' "$DIGITALOCEAN_ACCESS_TOKEN" |
+    dispatch_ssh "
+      set -euo pipefail
+      IFS= read -r DIGITALOCEAN_ACCESS_TOKEN
+      export DIGITALOCEAN_ACCESS_TOKEN
+      setsid cloud-deadline \
+        --own-id $(printf %q "$DISPATCH_DROPLET_ID") \
+        --worker-name $(printf %q "$worker_name") \
+        --deadline-epoch $(printf %q "$DISPATCH_CLOUD_DEADLINE_EPOCH") \
+        </dev/null >>$(printf %q "$DISPATCH_LOG.deadline") 2>&1 &
+      sleep 2
+    " || dispatch_die "could not arm the cloud deadline on orchestrator $DISPATCH_DROPLET_ID. The local deadline remains armed"
+  dispatch_cancel_local_cloud_watchdog
+}
 
 # The private key the orchestrator reaches its worker with, on stdin rather than
 # by file copy: a copy puts the path in argv and the key in whatever recorded
@@ -354,7 +405,8 @@ dispatch_build_orchestrator() {
 # survive this connection closing, because this connection closing is the whole
 # point.
 dispatch_start_orchestrator() {
-  local label="$1" task_file_rel="$2" model="$3" permission_mode="$4" max_budget_usd="$5"
+  local label="$1" task_file_rel="$2" model="$3" permission_mode="$4"
+  local max_budget_usd="$5" cloud_deadline_epoch="$6"
 
   echo ">>> Starting the job on orchestrator $DISPATCH_DROPLET_ID"
 
@@ -378,6 +430,7 @@ $(printf %q "$ORCHESTRATOR_BIN/bin/spike-orchestrate") \\
   --model $(printf %q "$model") \\
   --permission-mode $(printf %q "$permission_mode") \\
   --max-budget-usd $(printf %q "$max_budget_usd") \\
+  --cloud-deadline-epoch $(printf %q "$cloud_deadline_epoch") \\
   --target-repo $(printf %q "$DISPATCH_TARGET_REPO") \\
   --started-marker $(printf %q "$DISPATCH_STARTED_MARKER") || rc=\$?
 printf 'spike-orchestrate exited %s\\n' "\$rc"
@@ -411,10 +464,6 @@ EOF
       export ORCHESTRATE_SSH_KEY_ID=$(printf %q "$DISPATCH_SSH_KEY_ID")
       export SANDBOX_DROPLET_IMAGE=$(printf %q "$BARBAROSA_ORCHESTRATOR_IMAGE")
       export SANDBOX_DROPLET_SSH_KEYS=$(printf %q "$DISPATCH_SSH_KEY_ID")
-      # Sent rather than left to default. spike-sandbox's own default is twice
-      # the push credential's life, and the droplet has no environment of its
-      # own for the operator to have set this in.
-      export SANDBOX_RUN_TIMEOUT=$(printf %q "$DISPATCH_RUN_TIMEOUT")
       # All three streams redirected, which is what lets this ssh command return
       # instead of waiting on a pipe the child still holds open.
       setsid bash $(printf %q "$DISPATCH_RUNNER") \
@@ -567,15 +616,8 @@ dispatch_preflight() {
     dispatch_die "'barbarosa/work/$label' is already on $DISPATCH_TARGET_REPO, and the ruleset there refuses to overwrite it. Pick another --label"
   fi
 
-  # Refused here rather than discovered on a droplet. The evidence is pushed
-  # after the run, with a credential that expires in an hour, and a wrapper
-  # allowed to wait longer than that deletes the machine holding the branch, the
-  # ledger and the log -- so the run leaves nothing and reads as one that was
-  # never dispatched.
-  [[ $DISPATCH_RUN_TIMEOUT =~ ^[0-9]+$ ]] ||
-    dispatch_die "SANDBOX_RUN_TIMEOUT must be a number of seconds, got: $DISPATCH_RUN_TIMEOUT"
-  if [[ -n ${BARBAROSA_PUSH_TOKEN:-} && $DISPATCH_RUN_TIMEOUT -ge $DISPATCH_CREDENTIAL_LIFE ]]; then
-    dispatch_die "SANDBOX_RUN_TIMEOUT is ${DISPATCH_RUN_TIMEOUT}s and the push credential dies after ${DISPATCH_CREDENTIAL_LIFE}s. A run that outlasts it has its results deleted with the droplet. Lower it, or dispatch without BARBAROSA_PUSH_TOKEN and collect from the droplet yourself"
+  if [[ -n ${BARBAROSA_PUSH_TOKEN:-} && $DISPATCH_MAX_CLOUD_SECONDS -ge $((DISPATCH_CREDENTIAL_LIFE - DISPATCH_COLLECTION_RESERVE)) ]]; then
+    dispatch_die "--max-cloud-seconds must leave ${DISPATCH_COLLECTION_RESERVE}s to push evidence before the credential expires. Use less than $((DISPATCH_CREDENTIAL_LIFE - DISPATCH_COLLECTION_RESERVE))s"
   fi
 
   # Checked before either crosses. They travel as one line each and are read
@@ -596,6 +638,7 @@ dispatch_preflight() {
 
 dispatch_main() {
   local label="" task_file="" model="" permission_mode="" max_budget_usd=""
+  local max_cloud_seconds=""
   local mode="dispatch"
   DISPATCH_TARGET_REPO="${BARBAROSA_TARGET_REPO:-}"
 
@@ -606,6 +649,7 @@ dispatch_main() {
       --model) model="${2:-}"; shift 2 ;;
       --permission-mode) permission_mode="${2:-}"; shift 2 ;;
       --max-budget-usd) max_budget_usd="${2:-}"; shift 2 ;;
+      --max-cloud-seconds) max_cloud_seconds="${2:-}"; shift 2 ;;
       --target-repo) DISPATCH_TARGET_REPO="${2:-}"; shift 2 ;;
       --collect) mode="collect"; shift ;;
       -h | --help) dispatch_usage; exit 0 ;;
@@ -631,6 +675,11 @@ dispatch_main() {
   [[ -n $model ]] || { dispatch_usage >&2; dispatch_die "--model is required"; }
   [[ -n $permission_mode ]] || { dispatch_usage >&2; dispatch_die "--permission-mode is required"; }
   [[ -n $max_budget_usd ]] || { dispatch_usage >&2; dispatch_die "--max-budget-usd is required"; }
+  [[ -n $max_cloud_seconds ]] || { dispatch_usage >&2; dispatch_die "--max-cloud-seconds is required"; }
+  [[ $max_cloud_seconds =~ ^[1-9][0-9]*$ ]] ||
+    dispatch_die "--max-cloud-seconds must be a positive number of seconds, got: $max_cloud_seconds"
+  [[ $max_cloud_seconds -gt $DISPATCH_COLLECTION_RESERVE ]] ||
+    dispatch_die "--max-cloud-seconds must be greater than the ${DISPATCH_COLLECTION_RESERVE}s evidence reserve"
   [[ -n $DISPATCH_TARGET_REPO ]] ||
     dispatch_die "--target-repo or BARBAROSA_TARGET_REPO is required; the droplet is deleted when the job ends, so a result that is only on it is one that was thrown away"
 
@@ -649,14 +698,18 @@ dispatch_main() {
   DISPATCH_STARTED_MARKER="$DISPATCH_REMOTE_DIR.started"
   DISPATCH_LOG="$DISPATCH_REMOTE_DIR.log"
   DISPATCH_RUNNER="$DISPATCH_REMOTE_DIR.runner.sh"
+  DISPATCH_MAX_CLOUD_SECONDS="$max_cloud_seconds"
+  DISPATCH_CLOUD_DEADLINE_EPOCH="$(($(date +%s) + max_cloud_seconds))"
 
   dispatch_preflight "$label" "$task_file"
 
   dispatch_create_orchestrator
+  dispatch_start_cloud_watchdog "$label"
   dispatch_give_worker_key
   dispatch_seed_project
   dispatch_build_orchestrator
-  dispatch_start_orchestrator "$label" "$TASK_FILE_REL" "$model" "$permission_mode" "$max_budget_usd"
+  dispatch_start_orchestrator "$label" "$TASK_FILE_REL" "$model" \
+    "$permission_mode" "$max_budget_usd" "$DISPATCH_CLOUD_DEADLINE_EPOCH"
   dispatch_await_start
   dispatch_report_stale_keys
 

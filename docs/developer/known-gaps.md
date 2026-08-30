@@ -45,24 +45,17 @@ boots anything, and it covers one systemd unit. Closing this properly means
 something that stands up two machines and drives a run between them. That is the
 largest piece of work on this page and the one I would fund first.
 
-## Nothing bounds how long a droplet can live
+## The droplet deadline has no live proof
 
-Cost safety rests on two things: every droplet carries a tag, and the
-orchestrator deletes itself when its job ends. Neither is a deadline.
+`spike-dispatch --max-cloud-seconds` now sets one absolute deadline before the
+orchestrator create request. A local watchdog covers creation and boot. A
+watchdog in the image takes over before repository seeding. It deletes the
+named worker, verifies its absence, and then deletes the orchestrator.
 
-An orchestrator whose loop wedges keeps its droplet, and its worker, until a
-person notices. `spike-sandbox` bounds its own waiting at `SANDBOX_RUN_TIMEOUT`,
-two hours by default, which bounds the common case and not the others. There is
-no ceiling on the machine itself.
-
-`spike-dispatch --collect` reports droplets under both tags rather than
-destroying them, because one of them may be a run still going. That is the right
-call for a command an operator runs by hand, and it is not a guard.
-
-The cheapest fix is a deadline the droplet enforces on itself — a systemd timer
-in the worker image that deletes the machine after N hours whatever else is
-happening. It costs a new image and a repeat of the boot proof, which is the
-same price as every other image change.
+The shell suites cover the handoff, both deletion calls, retries, and the run
+account. A DigitalOcean image has not carried this watchdog yet. No live run has
+reached the deadline. Treat the ceiling as implemented and unproven until a new
+image and a live deadline run close that gap.
 
 ## An orchestrator killed by hand orphans its worker
 

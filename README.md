@@ -67,8 +67,10 @@ a single job moves the weekly figure by less than the figure's own precision, so
 the approach is patient rather than clever: record what is spent and what the
 figure reads, over and over, and let the relationship emerge.
 
-**Cloud spend has no ceiling.** Workers now bill by the hour. Nothing caps what
-a run can spend on machines, and nothing bounds how long a machine can live.
+**The cloud ceiling needs a live proof.** The dispatcher now gives every run an
+absolute deadline. Local and remote watchdogs cover the handoff and delete both
+machines. A new image and a live deadline run must prove that mechanism against
+DigitalOcean before the risk can close.
 
 **Nobody knows whether a spec carries enough for an agent to steer alone.** The
 spec does three jobs — it defines the problem, it steers the unattended run, and

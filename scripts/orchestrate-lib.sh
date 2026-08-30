@@ -41,11 +41,13 @@ ORCHESTRATE_API="${ORCHESTRATE_API:-https://api.digitalocean.com/v2}"
 # billing. Set here rather than in orchestrate_main so that message cannot fail
 # for want of a variable.
 ORCHESTRATE_TAG="${ORCHESTRATE_TAG:-barbarosa-orchestrator}"
+ORCHESTRATE_COLLECTION_RESERVE="${ORCHESTRATE_COLLECTION_RESERVE:-120}"
 
 orchestrate_usage() {
   cat <<'EOF'
 Usage: spike-orchestrate --repo DIR --label L --task-file F --model M
                          --permission-mode P --max-budget-usd N
+                         --cloud-deadline-epoch N
                          --target-repo URL --started-marker FILE
 
 Runs one job on a worker it creates, pushes what the job produced to the target
@@ -128,6 +130,13 @@ orchestrate_on_exit() {
   orchestrate_retire
 }
 
+orchestrate_remaining_seconds() {
+  local remaining
+  remaining="$((CLOUD_DEADLINE_EPOCH - $(date +%s)))"
+  [[ $remaining -gt 0 ]] || return 1
+  printf '%s' "$remaining"
+}
+
 # Deleting the machine this is running on. The API answers 204 and the process
 # then goes away with the droplet, so nothing after this is guaranteed to run.
 orchestrate_retire() {
@@ -153,7 +162,7 @@ orchestrate_retire() {
 # out the detached session, pulls back the branch and the capture, writes the
 # account row and destroys the worker.
 orchestrate_run_job() {
-  local run_rc=0
+  local run_rc=0 remaining worker_seconds
 
   # spike-sandbox takes the repository from `git rev-parse --show-toplevel`
   # rather than from an argument, so it has to be run from inside one. The
@@ -162,10 +171,17 @@ orchestrate_run_job() {
   cd "$REPO_DIR" ||
     orchestrate_die "$REPO_DIR is not there, and it is the repository the job runs against"
 
+  remaining="$(orchestrate_remaining_seconds)" ||
+    orchestrate_die "CloudCostCeilingReached: the cloud deadline passed before the worker started"
+  worker_seconds="$((remaining - ORCHESTRATE_COLLECTION_RESERVE))"
+  [[ $worker_seconds -gt 0 ]] ||
+    orchestrate_die "CloudCostCeilingReached: less than ${ORCHESTRATE_COLLECTION_RESERVE}s remains to run and collect evidence"
+
   orchestrate_log "running $LABEL"
   BARBAROSA_PUSH_TOKEN="$PUSH_TOKEN" \
     SANDBOX_PROVIDER=digitalocean \
-    spike-sandbox \
+    SANDBOX_CLOUD_DEADLINE_DETAIL="CloudCostCeilingReached: the run reached its cloud deadline" \
+    timeout --signal=TERM --kill-after=30 "$worker_seconds" spike-sandbox \
     --label "$LABEL" \
     --task-file "$REPO_DIR/$TASK_FILE" \
     --model "$MODEL" \
@@ -291,6 +307,7 @@ orchestrate_main() {
   MODEL=""
   PERMISSION_MODE=""
   MAX_BUDGET_USD=""
+  CLOUD_DEADLINE_EPOCH=""
   TARGET_REPO=""
   STARTED_MARKER=""
 
@@ -302,6 +319,7 @@ orchestrate_main() {
       --model) MODEL="${2:-}"; shift 2 ;;
       --permission-mode) PERMISSION_MODE="${2:-}"; shift 2 ;;
       --max-budget-usd) MAX_BUDGET_USD="${2:-}"; shift 2 ;;
+      --cloud-deadline-epoch) CLOUD_DEADLINE_EPOCH="${2:-}"; shift 2 ;;
       --target-repo) TARGET_REPO="${2:-}"; shift 2 ;;
       --started-marker) STARTED_MARKER="${2:-}"; shift 2 ;;
       -h | --help) orchestrate_usage; exit 0 ;;
@@ -311,10 +329,13 @@ orchestrate_main() {
 
   local missing
   for missing in REPO_DIR LABEL TASK_FILE MODEL PERMISSION_MODE MAX_BUDGET_USD \
+    CLOUD_DEADLINE_EPOCH \
     TARGET_REPO STARTED_MARKER; do
     [[ -n ${!missing} ]] ||
       orchestrate_die "$missing is unset; spike-dispatch sets it, so this is a broken handover rather than a missing argument"
   done
+  [[ $CLOUD_DEADLINE_EPOCH =~ ^[1-9][0-9]*$ ]] ||
+    orchestrate_die "--cloud-deadline-epoch must be a positive Unix time, got: $CLOUD_DEADLINE_EPOCH"
 
   orchestrate_check_secrets
 

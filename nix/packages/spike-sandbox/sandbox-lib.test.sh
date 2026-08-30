@@ -108,7 +108,16 @@ run_sandbox() {
     if [[ -z ${STUB_REAL_PREPARE:-} ]]; then
       sandbox_prepare_worker() { :; }
     fi
-    sandbox_pull_capture() { return "${STUB_CAPTURE_RC:-0}"; }
+    sandbox_pull_capture() {
+      PULLED_RESULT_ROW=""
+      if [[ -n ${STUB_RESULT_SUBTYPE:-} ]]; then
+        mkdir -p "$1/runs/result"
+        jq -n --arg subtype "$STUB_RESULT_SUBTYPE" \
+          '{subtype: $subtype}' >"$1/runs/result/row.json"
+        PULLED_RESULT_ROW="$1/runs/result/row.json"
+      fi
+      return "${STUB_CAPTURE_RC:-0}"
+    }
     sandbox_pull_branch() {
       ACCOUNT_COMMITS="${STUB_COMMITS:-0}"
       # The branch fetch and the seeding push are the two largest transfers of
@@ -342,6 +351,14 @@ row="$(row_of "$out_dir")" || row=""
 assert_eq "a failed run is RunCrashed" "RunCrashed" "$(jq -r .ending <<<"$row")"
 assert_eq "its exit code is kept verbatim" "1" "$(jq -r .exit_code <<<"$row")"
 
+out_dir="$(mktemp -d)"
+STUB_EXIT_CODE=1 STUB_RESULT_SUBTYPE=error_max_budget_usd \
+  run_sandbox_clean --label acct-allowance-ceiling --out-dir "$out_dir" || true
+row="$(row_of "$out_dir")" || row=""
+assert_eq "a model budget stop is named as the allowance ceiling" \
+  "AllowanceCeilingReached: model budget reached 1 USD" \
+  "$(jq -r .detail <<<"$row")"
+
 # --- A launch that never took ----------------------------------------------
 #
 # The marker file from the previous run under this label is still on the guest,
@@ -376,6 +393,48 @@ SANDBOX_RUN_TIMEOUT=0 run_sandbox_clean --label acct-timeout --out-dir "$out_dir
 row="$(row_of "$out_dir")" || row=""
 assert_eq "an expired wait is not an ending of the run" "WrapperStoppedWatching" "$(jq -r .ending <<<"$row")"
 assert_eq "the job it left running has a start time" "false" "$(jq -r '.started_at == null' <<<"$row")"
+
+out_dir="$(mktemp -d)"
+pidfile="$(mktemp)"
+launched="$(mktemp -u)"
+{
+  SANDBOX_CLOUD_DEADLINE_DETAIL="CloudCostCeilingReached: the run reached its cloud deadline" \
+    SANDBOX_TEST_PIDFILE="$pidfile" STUB_LAUNCHED_FILE="$launched" \
+    STUB_EXIT_CODE="" SANDBOX_POLL_INTERVAL=1 SANDBOX_RUN_TIMEOUT=60 \
+    run_sandbox_clean --label acct-cloud-ceiling --out-dir "$out_dir" &
+  job=$!
+  for _ in $(seq 1 100); do
+    [[ -e $launched && -s $pidfile ]] && break
+    sleep 0.1
+  done
+  kill -TERM "$(cat "$pidfile")" || true
+  wait "$job" || true
+} 2>/dev/null
+rm -f "$pidfile" "$launched"
+row="$(row_of "$out_dir")" || row=""
+assert_eq "a cloud-cost ceiling is named in the account" \
+  "CloudCostCeilingReached: the run reached its cloud deadline" \
+  "$(jq -r .detail <<<"$row")"
+
+cloud_deadline_state() {
+  local ending="$1" detail="$2"
+  (
+    set -euo pipefail
+    # shellcheck source=./sandbox-lib.sh disable=SC1091
+    source "$SCRIPT_DIR/sandbox-lib.sh"
+    ACCOUNT_ENDING="$ending"
+    ACCOUNT_DETAIL="$detail"
+    SANDBOX_CLOUD_DEADLINE_DETAIL="CloudCostCeilingReached"
+    sandbox_record_cloud_deadline
+    printf '%s|%s' "$ACCOUNT_ENDING" "$ACCOUNT_DETAIL"
+  )
+}
+assert_eq "a deadline before launch preserves RunNeverStarted" \
+  "RunNeverStarted|CloudCostCeilingReached" \
+  "$(cloud_deadline_state RunNeverStarted '')"
+assert_eq "a deadline during collection preserves the run result" \
+  "RunFinished|AllowanceCeilingReached; CloudCostCeilingReached" \
+  "$(cloud_deadline_state RunFinished AllowanceCeilingReached)"
 
 # --- A wrapper killed mid-run ----------------------------------------------
 #

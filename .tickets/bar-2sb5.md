@@ -76,3 +76,12 @@ First measured DigitalOcean cost readings, from the SPK13 boot proof (docs/spike
 **2026-08-12T07:41:00Z**
 
 Cleanup done 2026-08-12. Deleted nixos-snapshot (4.73GB), nixos-2505 (1.72GB), both Spaces objects, the rg-nixos-images bucket and its access key. Standing DigitalOcean spend went from $5.54/mo to $0.16/mo, which is the one retained worker image. Image hosting moved to Cloudflare R2, where 661MB sits inside a 10GB free tier at $0.00, and DO importing from an R2 presigned URL is proven (553s, against 252s from Spaces). Two billing facts worth keeping: Spaces prorates hourly, and deleting the last bucket ends the subscription by itself with no separate cancellation step. One loose end: the Spaces access key DO00WHPWVJKK8UZPXRAQ cannot be confirmed deleted, because once the last bucket goes the /v2/spaces/keys API returns 404 for both list and delete. It has nothing left to authenticate against.
+
+**2026-08-29T20:54:36-07:00**
+
+The cap mechanism is implemented. `spike-dispatch --max-cloud-seconds` starts
+one absolute deadline before the orchestrator create request. A local watchdog
+covers creation and boot. A watchdog baked into the image takes over before
+repository seeding and deletes the named worker before it deletes the
+orchestrator. The ticket remains open until a live run reaches the deadline and
+DigitalOcean billing confirms the bound.

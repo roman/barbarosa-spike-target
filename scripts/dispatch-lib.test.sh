@@ -183,7 +183,8 @@ dispatch_output() {
 }
 
 JOB=(--label s1-01 --task-file docs/task.md --model sonnet
-  --permission-mode bypassPermissions --max-budget-usd 1)
+  --permission-mode bypassPermissions --max-budget-usd 1
+  --max-cloud-seconds 1800)
 
 # --- The harness measures the shipped shell ----------------------------------
 
@@ -222,11 +223,13 @@ assert_contains "and the reason is that a wrapper cannot travel" \
   "not a wrapper that supplies it" "$out"
 
 out="$(dispatch_output --label 'not a branch name' --task-file docs/task.md \
-  --model sonnet --permission-mode bypassPermissions --max-budget-usd 1)" || true
+  --model sonnet --permission-mode bypassPermissions --max-budget-usd 1 \
+  --max-cloud-seconds 1800)" || true
 assert_contains "a label that cannot be a branch is refused" "--label must match" "$out"
 
 out="$(dispatch_output --label s1-01 --task-file docs/absent.md --model sonnet \
-  --permission-mode bypassPermissions --max-budget-usd 1)" || true
+  --permission-mode bypassPermissions --max-budget-usd 1 \
+  --max-cloud-seconds 1800)" || true
 assert_contains "a task file that is not there is refused" "task file not found" "$out"
 
 # The orchestrator sees the pushed tree and the worker sees what the
@@ -252,31 +255,25 @@ assert_contains "and so is one carrying a carriage return" "carriage return" "$o
 # and it would find that out on a droplet that then deletes itself.
 git -C "$FIXTURE_REPO" push -q "$TARGET" "HEAD:refs/heads/barbarosa/work/taken"
 out="$(dispatch_output --label taken --task-file docs/task.md --model sonnet \
-  --permission-mode bypassPermissions --max-budget-usd 1)" || true
+  --permission-mode bypassPermissions --max-budget-usd 1 \
+  --max-cloud-seconds 1800)" || true
 assert_contains "a label already on the target repository is refused here" \
   "already on" "$out"
 assert_contains "and the reason is the ruleset rather than a preference" \
   "refuses to overwrite" "$out"
 
-# The evidence is pushed after the run, with a credential that dies after an
-# hour. spike-sandbox's own default wait is two hours, so a run allowed to reach
-# it has the droplet holding its branch, its ledger and its log deleted anyway --
-# and then reads as a run that was never dispatched.
-out="$(SANDBOX_RUN_TIMEOUT=7200 BARBAROSA_PUSH_TOKEN=ghs_x dispatch_output "${JOB[@]}")" || true
-assert_contains "a run allowed to outlast its push credential is refused" \
-  "the push credential dies after" "$out"
-assert_contains "and the operator is told what to do about it" \
-  "Lower it" "$out"
+out="$(dispatch_output --label s1-01 --task-file docs/task.md --model sonnet \
+  --permission-mode bypassPermissions --max-budget-usd 1 \
+  --max-cloud-seconds never)" || true
+assert_contains "a non-numeric cloud-cost ceiling is refused" \
+  "must be a positive number of seconds" "$out"
 
-# Without a credential there is nothing to outlast, and the operator has already
-# been told the results will die with the droplet.
-out="$(SANDBOX_RUN_TIMEOUT=7200 dispatch_output "${JOB[@]}")" || true
-assert_excludes "a dispatch with no credential is not refused for the timeout" \
-  "the push credential dies after" "$out"
-
-out="$(SANDBOX_RUN_TIMEOUT=notanumber BARBAROSA_PUSH_TOKEN=ghs_x dispatch_output "${JOB[@]}")" || true
-assert_contains "and a timeout that is not a number is refused before it is compared" \
-  "must be a number of seconds" "$out"
+out="$(BARBAROSA_PUSH_TOKEN=ghs_x dispatch_output --label s1-01 \
+  --task-file docs/task.md --model sonnet \
+  --permission-mode bypassPermissions --max-budget-usd 1 \
+  --max-cloud-seconds 3500)" || true
+assert_contains "a cloud ceiling leaves time to push the account" \
+  "leave 120s to push evidence" "$out"
 
 # --- A droplet left under this label -----------------------------------------
 
@@ -305,6 +302,10 @@ assert_contains "an orchestrator is created for the job" \
   "droplet create barbarosa-orchestrator-s1-01" "$calls"
 assert_contains "and it is tagged so it can always be found" \
   "--tag-name barbarosa-orchestrator" "$calls"
+assert_contains "the cloud deadline is armed before the remote build" \
+  "setsid cloud-deadline" "$sent"
+assert_contains "and it names only this run's worker" \
+  "--worker-name barbarosa-worker-s1-01" "$sent"
 
 # The orchestrator cannot use the operator's key: that key's private half is on
 # the laptop, which is the machine this exists to stop needing.
@@ -321,11 +322,8 @@ assert_contains "and to take it off the account on its way out" \
 # only that the job never started.
 assert_contains "the orchestrator is built before it is started" "nix build" "$sent"
 
-# Sent rather than left to default: the droplet has no environment of its own
-# for the operator to have set this in, and spike-sandbox's default is twice the
-# credential's life.
-assert_contains "the run's timeout crosses with the job" \
-  "SANDBOX_RUN_TIMEOUT=3000" "$sent"
+assert_contains "the cloud-cost ceiling crosses with the job" \
+  "--cloud-deadline-epoch" "$sent"
 assert_contains "and the job runs the store path that build produced" \
   "/nix/store/stub-spike-orchestrate/bin/spike-orchestrate" "$sent"
 

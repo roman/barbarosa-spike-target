@@ -139,6 +139,22 @@ sandbox_arm_account() {
   ACCOUNT_WORKER=""
   mkdir -p "$1"
   trap sandbox_on_exit EXIT
+  if [[ -n ${SANDBOX_CLOUD_DEADLINE_DETAIL:-} ]]; then
+    trap sandbox_on_cloud_deadline TERM
+  fi
+}
+
+sandbox_on_cloud_deadline() {
+  sandbox_record_cloud_deadline
+  exit 124
+}
+
+sandbox_record_cloud_deadline() {
+  if [[ -n $ACCOUNT_DETAIL ]]; then
+    ACCOUNT_DETAIL="$ACCOUNT_DETAIL; $SANDBOX_CLOUD_DEADLINE_DETAIL"
+  else
+    ACCOUNT_DETAIL="$SANDBOX_CLOUD_DEADLINE_DETAIL"
+  fi
 }
 
 sandbox_on_exit() {
@@ -672,6 +688,7 @@ sandbox_main() {
     sandbox_wait_for_spike "$label" || attach_rc=$?
     sandbox_record_ending "$attach_rc"
     sandbox_pull_capture "$out_dir" || sandbox_die "capture was lost; recover it from $GUEST_OUT_DIR with: $(sandbox_shell_hint)"
+    sandbox_record_allowance_ceiling "$max_budget_usd"
     sandbox_pull_branch
     return "$attach_rc"
   fi
@@ -691,6 +708,7 @@ sandbox_main() {
   sandbox_record_ending "$run_rc"
 
   sandbox_pull_capture "$out_dir" || sandbox_die "capture was lost; recover it from $GUEST_OUT_DIR with: $(sandbox_shell_hint)"
+  sandbox_record_allowance_ceiling "$max_budget_usd"
   sandbox_pull_branch
 
   return "$run_rc"
@@ -709,6 +727,14 @@ sandbox_record_ending() {
   else
     ACCOUNT_ENDING="RunCrashed"
   fi
+}
+
+sandbox_record_allowance_ceiling() {
+  local max_budget_usd="$1"
+  [[ -n ${PULLED_RESULT_ROW:-} ]] || return 0
+  jq -e '.subtype == "error_max_budget_usd"' "$PULLED_RESULT_ROW" >/dev/null 2>&1 ||
+    return 0
+  ACCOUNT_DETAIL="AllowanceCeilingReached: model budget reached $max_budget_usd USD"
 }
 
 # `claude setup-token` runs an interactive browser flow and prints prose around
@@ -1012,6 +1038,9 @@ sandbox_wait_for_spike() {
       # nothing next to a row whose ending contradicts its own detail. The job
       # is detached, so expiring here bounds the watching rather than the run.
       ACCOUNT_ENDING="WrapperStoppedWatching"
+      if [[ -n ${SANDBOX_TIMEOUT_DETAIL:-} ]]; then
+        sandbox_die "$SANDBOX_TIMEOUT_DETAIL"
+      fi
       sandbox_die "job did not finish within ${SANDBOX_RUN_TIMEOUT}s; it may still be running. Inspect with: $(sandbox_shell_hint), and recover from $GUEST_OUT_DIR"
     fi
 
@@ -1021,6 +1050,7 @@ sandbox_wait_for_spike() {
 
 sandbox_pull_capture() {
   local out_dir="$1"
+  PULLED_RESULT_ROW=""
   echo ">>> Retrieving capture from worker"
 
   local staging
@@ -1036,6 +1066,12 @@ sandbox_pull_capture() {
   # bare >> interleaves them into corruption.
   flock "$out_dir/.ledger.lock" cat "$staging/ledger.jsonl" >>"$out_dir/ledger.jsonl"
   if [[ -d "$staging/runs" ]]; then
+    local staged_result relative_result
+    staged_result="$(find "$staging/runs" -name row.json -type f -print -quit)"
+    if [[ -n $staged_result ]]; then
+      relative_result="${staged_result#"$staging/runs/"}"
+      PULLED_RESULT_ROW="$out_dir/runs/$relative_result"
+    fi
     find "$staging/runs" -mindepth 1 -maxdepth 1 -exec mv -t "$out_dir/runs" {} +
   fi
   echo ">>> Ledger row appended to $out_dir/ledger.jsonl"
@@ -1071,7 +1107,12 @@ sandbox_pull_branch() {
     # not stopped by this -- it had already finished. What was missing was the
     # reason, on a row whose ending reads as a success and whose worker is about
     # to be destroyed.
-    ACCOUNT_DETAIL="could not fetch '$WORK_BRANCH' from $ACCOUNT_WORKER; the work was left on it"
+    local fetch_detail="could not fetch '$WORK_BRANCH' from $ACCOUNT_WORKER; the work was left on it"
+    if [[ -n $ACCOUNT_DETAIL ]]; then
+      ACCOUNT_DETAIL="$ACCOUNT_DETAIL; $fetch_detail"
+    else
+      ACCOUNT_DETAIL="$fetch_detail"
+    fi
     return
   fi
 

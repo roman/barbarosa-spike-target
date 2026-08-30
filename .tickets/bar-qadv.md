@@ -55,3 +55,12 @@ An assistant wrote the check below. You have not agreed to it.
   step 4.
 - `docs/product-manager/risks-and-spikes.md` — RSK2 and RSK3, and A14 for the
   resume behaviour that is deliberately out of scope.
+
+## Notes
+
+**2026-08-29T20:54:36-07:00**
+
+Both stop reasons now have explicit account details. A cloud deadline records
+`CloudCostCeilingReached`. A Claude result with subtype
+`error_max_budget_usd` records `AllowanceCeilingReached`. The ticket remains
+open until live runs reach each ceiling and a run below both ceilings finishes.
